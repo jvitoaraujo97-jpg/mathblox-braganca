@@ -443,46 +443,146 @@ export function MathPenaltyGame({
     bannerBoard.position.set(0, 7.4, -12.5);
     scene.add(bannerBoard);
 
-    // Tiered Stadium Bleachers + Cheering Crowd via InstancedMesh (1 draw call!)
+    // Tiered Stadium Bleachers + 6-Part Character-Style Crowd (6 Draw Calls total!)
     const concreteMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
     const standTiers = [
-      { z: -13.5, y: 1.0, h: 2.0 },
-      { z: -15.8, y: 2.6, h: 2.0 },
-      { z: -18.1, y: 4.2, h: 2.0 },
+      { z: -13.5, y: 0.9, h: 1.8 },
+      { z: -15.7, y: 2.35, h: 1.8 },
+      { z: -17.9, y: 3.8, h: 1.8 },
+      { z: -20.1, y: 5.25, h: 1.8 },
     ];
     for (const st of standTiers) {
-      const tier = new THREE.Mesh(new THREE.BoxGeometry(44, st.h, 2.4), concreteMat);
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(46, st.h, 2.3), concreteMat);
       tier.position.set(0, st.y, st.z);
       scene.add(tier);
     }
 
-    const crowdCount = 96;
-    const crowdGeo = new THREE.BoxGeometry(0.65, 1.45, 0.55);
-    const crowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65 });
-    const crowdInst = new THREE.InstancedMesh(crowdGeo, crowdMat, crowdCount);
-    const crowdPalette = [0xef4444, 0x3b82f6, 0x22c55e, 0xfacc15, 0xffffff, 0x0ea5e9];
-    const crowdBasePos: { x: number; y: number; z: number; phase: number }[] = [];
+    // Textura procedural branca com olhos e sorriso voltados para o campo (+Z) para tingir com tons de pele via setColorAt
+    const buildCrowdFaceTexture = () => {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      ctx.ellipse(42, 52, 8, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(86, 52, 8, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(45, 48, 2.6, 0, Math.PI * 2);
+      ctx.arc(89, 48, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(64, 68, 22, Math.PI * 0.16, Math.PI * 0.84);
+      ctx.stroke();
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    };
+    const crowdFaceTex = buildCrowdFaceTexture();
+
+    const crowdCount = graphicsQuality === 'low' ? 70 : 140;
+    const colsPerRow = Math.ceil(crowdCount / standTiers.length);
+
+    // 6 Geometrias de Personagem MathBlox/Roblox (Pernas, Tronco/Camisa, Cabeça, Cabelo/Boné, Braço Esq, Braço Dir)
+    const legsGeo = new THREE.BoxGeometry(0.56, 0.52, 0.38);
+    const torsoGeo = new THREE.BoxGeometry(0.62, 0.72, 0.36);
+    const headGeo = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+    const hairGeo = new THREE.BoxGeometry(0.5, 0.18, 0.5);
+    const armGeo = new THREE.BoxGeometry(0.18, 0.58, 0.18);
+    // Pivô do braço no ombro (topo do braço em y = 0, estende para baixo até -0.58)
+    armGeo.translate(0, -0.25, 0);
+
+    const stdCrowdMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+    const headBaseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
+    const headFaceMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: crowdFaceTex,
+      roughness: 0.5,
+    });
+    // Face +Z (índice 4 em BoxGeometry) olha diretamente para o gramado!
+    const headMaterials = [
+      headBaseMat,
+      headBaseMat,
+      headBaseMat,
+      headBaseMat,
+      headFaceMat,
+      headBaseMat,
+    ];
+
+    const legsInst = new THREE.InstancedMesh(legsGeo, stdCrowdMat, crowdCount);
+    const torsoInst = new THREE.InstancedMesh(torsoGeo, stdCrowdMat, crowdCount);
+    const headInst = new THREE.InstancedMesh(headGeo, headMaterials, crowdCount);
+    const hairInst = new THREE.InstancedMesh(hairGeo, stdCrowdMat, crowdCount);
+    const leftArmInst = new THREE.InstancedMesh(armGeo, stdCrowdMat, crowdCount);
+    const rightArmInst = new THREE.InstancedMesh(armGeo, stdCrowdMat, crowdCount);
+
+    const jerseyPalette = [
+      0xdc2626, // Flamengo / Bragantino-PA vermelho
+      0x1e3a8a, // Remo azul-marinho
+      0x38bdf8, // Paysandu azul-celeste
+      0xf8fafc, // Branco clássico
+      0x16a34a, // Palmeiras / Brasil verde
+      0xfacc15, // Seleção Brasil amarelo
+      0x111827, // Preto/Rubro-negro
+      0x2563eb, // Azul real
+    ];
+    const shortsPalette = [0x0f172a, 0x1e293b, 0xf8fafc, 0x1d4ed8];
+    const skinPalette = [0xfde68a, 0xf5cba7, 0xe0ac69, 0xc68642, 0x8d5524];
+    const hairCapPalette = [0x111827, 0x451a03, 0x78350f, 0xdc2626, 0x1d4ed8, 0xfacc15, 0x16a34a];
+
+    interface CrowdFan {
+      x: number;
+      y: number;
+      z: number;
+      colIdx: number;
+      tierIdx: number;
+      phase: number;
+    }
+    const crowdFans: CrowdFan[] = [];
     const dummy = new THREE.Object3D();
     const col = new THREE.Color();
 
     for (let i = 0; i < crowdCount; i++) {
-      const tierIdx = i % 3;
-      const colIdx = Math.floor(i / 3);
-      const cx = -19.5 + colIdx * 1.25 + (tierIdx % 2) * 0.4;
-      const cy = 2.75 + tierIdx * 1.6;
-      const cz = -13.4 - tierIdx * 2.3;
-      crowdBasePos.push({ x: cx, y: cy, z: cz, phase: i * 0.7 });
-      dummy.position.set(cx, cy, cz);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      crowdInst.setMatrixAt(i, dummy.matrix);
-      col.setHex(crowdPalette[i % crowdPalette.length]);
-      crowdInst.setColorAt(i, col);
+      const tierIdx = i % standTiers.length;
+      const colIdx = Math.floor(i / standTiers.length);
+      const spacing = 42 / Math.max(1, colsPerRow - 1);
+      const cx = -21 + colIdx * spacing + (tierIdx % 2 === 0 ? 0 : spacing * 0.35);
+      const cy = standTiers[tierIdx].y + standTiers[tierIdx].h / 2;
+      const cz = standTiers[tierIdx].z + 0.12;
+
+      crowdFans.push({ x: cx, y: cy, z: cz, colIdx, tierIdx, phase: i * 0.63 });
+
+      const jerseyHex = jerseyPalette[(i * 3 + tierIdx) % jerseyPalette.length];
+      const shortsHex = shortsPalette[(i + tierIdx) % shortsPalette.length];
+      const skinHex = skinPalette[(i * 7 + colIdx) % skinPalette.length];
+      const hairHex = hairCapPalette[(i * 5 + tierIdx) % hairCapPalette.length];
+
+      col.setHex(shortsHex);
+      legsInst.setColorAt(i, col);
+      col.setHex(jerseyHex);
+      torsoInst.setColorAt(i, col);
+      leftArmInst.setColorAt(i, col);
+      rightArmInst.setColorAt(i, col);
+      col.setHex(skinHex);
+      headInst.setColorAt(i, col);
+      col.setHex(hairHex);
+      hairInst.setColorAt(i, col);
     }
-    crowdInst.instanceMatrix.needsUpdate = true;
-    if (crowdInst.instanceColor) crowdInst.instanceColor.needsUpdate = true;
-    crowdInst.computeBoundingSphere();
-    scene.add(crowdInst);
+
+    const allCrowdInsts = [legsInst, torsoInst, headInst, hairInst, leftArmInst, rightArmInst];
+    allCrowdInsts.forEach((inst) => {
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.frustumCulled = false;
+      scene.add(inst);
+    });
 
     // 4 Towering Night Floodlights with Luminous Heads
     const towerMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.35 });
@@ -506,11 +606,13 @@ export function MathPenaltyGame({
     keeperRig.root.position.set(0, 0, -4.3);
     scene.add(keeperRig.root);
 
-    // Student's 3D Kicker Avatar (wearing their equipped team jersey!)
+    // Student's 3D Kicker Avatar (wearing all 4 equipped wardrobe slots!)
     const kickerRig = createAvatarRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
     kickerRig.root.position.set(0, 0, 11.2);
     kickerRig.root.rotation.y = Math.PI; // Facing -Z (toward the goal)
@@ -559,6 +661,7 @@ export function MathPenaltyGame({
     let activeIsGoal = true;
     let netRippleTimer = 0;
     let crowdExcitement = 0;
+    let crowdSighTimer = 0;
 
     const startBallPos = new THREE.Vector3(0, 0.36, 7.2);
     const targetBallPos = new THREE.Vector3();
@@ -643,12 +746,15 @@ export function MathPenaltyGame({
           phaseTimer = 0;
           if (activeIsGoal) {
             netRippleTimer = 1.4;
-            crowdExcitement = 1.8;
+            crowdExcitement = 2.4;
+            crowdSighTimer = 0;
             const confettiColors = [0xfacc15, 0x22c55e, 0x38bdf8, 0xef4444, 0xa855f7];
             confettiColors.forEach((hex) => {
               particles.emitBurst(targetBallPos.x, targetBallPos.y, -5.2, 14, hex, 7.5, 0.24, 0.95);
             });
           } else {
+            crowdSighTimer = 1.7;
+            crowdExcitement = 0;
             particles.emitBurst(targetBallPos.x, targetBallPos.y, -4.3, 18, 0xf97316, 5.0, 0.2, 0.55);
           }
         }
@@ -682,19 +788,93 @@ export function MathPenaltyGame({
         posAttr.needsUpdate = true;
       }
 
-      // Animate stadium crowd cheer bounce
+      // Animação Viva e Reativa da Torcida Multi-Partes (Ola no GOL / "Uhhh!" na Defesa / Balanço na Cobrança)
       if (crowdExcitement > 0) crowdExcitement = Math.max(0, crowdExcitement - dt);
-      const amp = crowdExcitement > 0 ? 0.45 : 0.08;
-      const freq = crowdExcitement > 0 ? 11.0 : 3.2;
+      if (crowdSighTimer > 0) crowdSighTimer = Math.max(0, crowdSighTimer - dt);
+
+      const isGoalWave = crowdExcitement > 0;
+      const isMissSigh = !isGoalWave && crowdSighTimer > 0;
+      const headLookYaw = THREE.MathUtils.clamp((ballMesh.position.x / 18) * 0.35, -0.35, 0.35);
+
       for (let i = 0; i < crowdCount; i++) {
-        const b = crowdBasePos[i];
-        dummy.position.set(b.x, b.y + Math.abs(Math.sin(elapsed * freq + b.phase)) * amp, b.z);
+        const f = crowdFans[i];
+        let jumpY = 0;
+        let leanX = 0;
+        let swayZ = Math.sin(elapsed * 2.4 + f.phase) * 0.05;
+        let armLRotX = 0.08 + Math.sin(elapsed * 2.6 + f.phase) * 0.1;
+        let armRRotX = 0.08 - Math.sin(elapsed * 2.6 + f.phase) * 0.1;
+        let armLRotZ = -0.06;
+        let armRRotZ = 0.06;
+
+        if (isGoalWave) {
+          // Onda ("Ola") varrendo as arquibancadas da esquerda para a direita + braços erguidos comemorando
+          const ola = Math.max(0, Math.sin(elapsed * 8.5 - f.colIdx * 0.34 - f.tierIdx * 0.22));
+          jumpY = 0.14 + ola * 0.52;
+          swayZ = Math.sin(elapsed * 12 + f.phase) * 0.09;
+          // Braços levantados para o alto acenando!
+          armLRotX = -2.65 - ola * 0.35;
+          armRRotX = -2.65 - ola * 0.35;
+          armLRotZ = -0.32 - Math.sin(elapsed * 14 + f.phase) * 0.22;
+          armRRotZ = 0.32 + Math.sin(elapsed * 14 + f.phase) * 0.22;
+        } else if (isMissSigh) {
+          // Reação coletiva de "uhhh!" na defesa do goleiro: braços caem e tronco inclina para trás
+          const sighFactor = Math.min(1, crowdSighTimer / 0.8);
+          leanX = -0.22 * sighFactor;
+          swayZ = 0;
+          armLRotX = 0.25 * sighFactor;
+          armRRotX = 0.25 * sighFactor;
+          armLRotZ = -0.03;
+          armRRotZ = 0.03;
+        } else {
+          jumpY = Math.abs(Math.sin(elapsed * 2.5 + f.phase)) * 0.05;
+        }
+
+        const baseY = f.y + jumpY;
+
+        // 1. Pernas / Shorts apoiados no degrau
+        dummy.position.set(f.x, baseY + 0.26, f.z);
         dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        crowdInst.setMatrixAt(i, dummy.matrix);
+        legsInst.setMatrixAt(i, dummy.matrix);
+
+        // 2. Tronco / Camisa de Time
+        dummy.position.set(f.x, baseY + 0.88, f.z - leanX * 0.15);
+        dummy.rotation.set(leanX, 0, swayZ);
+        dummy.updateMatrix();
+        torsoInst.setMatrixAt(i, dummy.matrix);
+
+        // 3. Cabeça Estilo Personagem olhando a jogada
+        dummy.position.set(f.x, baseY + 1.49, f.z - leanX * 0.3);
+        dummy.rotation.set(leanX * 0.8, headLookYaw + Math.sin(elapsed * 1.9 + f.phase) * 0.08, swayZ * 0.6);
+        dummy.updateMatrix();
+        headInst.setMatrixAt(i, dummy.matrix);
+
+        // 4. Cabelo / Boné
+        dummy.position.set(f.x, baseY + 1.77, f.z - leanX * 0.34);
+        dummy.rotation.set(leanX * 0.8, headLookYaw + Math.sin(elapsed * 1.9 + f.phase) * 0.08, swayZ * 0.6);
+        dummy.updateMatrix();
+        hairInst.setMatrixAt(i, dummy.matrix);
+
+        // 5. Braço Esquerdo articulado no ombro
+        dummy.position.set(f.x - 0.41, baseY + 1.18, f.z - leanX * 0.22);
+        dummy.rotation.set(armLRotX, 0, armLRotZ);
+        dummy.updateMatrix();
+        leftArmInst.setMatrixAt(i, dummy.matrix);
+
+        // 6. Braço Direito articulado no ombro
+        dummy.position.set(f.x + 0.41, baseY + 1.18, f.z - leanX * 0.22);
+        dummy.rotation.set(armRRotX, 0, armRRotZ);
+        dummy.updateMatrix();
+        rightArmInst.setMatrixAt(i, dummy.matrix);
       }
-      crowdInst.instanceMatrix.needsUpdate = true;
+
+      legsInst.instanceMatrix.needsUpdate = true;
+      torsoInst.instanceMatrix.needsUpdate = true;
+      headInst.instanceMatrix.needsUpdate = true;
+      hairInst.instanceMatrix.needsUpdate = true;
+      leftArmInst.instanceMatrix.needsUpdate = true;
+      rightArmInst.instanceMatrix.needsUpdate = true;
 
       // Subtle floating hover on the 3 luminous goal targets
       targetMeshes.forEach((m, idx) => {

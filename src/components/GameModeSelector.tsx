@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import {
   Car,
   Coins,
+  Compass,
+  Eye,
   Flame,
   Layers,
   Play,
@@ -113,7 +115,7 @@ const MODE_CARDS: {
     title: 'Regata no Rio Caeté',
     tag: 'Portal Turquesa · Cálculo Mental Fluvial (Rio Caeté)',
     subtitle:
-      'Pilote uma voadeira de alumínio entre açaizeiros, miritizeiros e trapiches até a Orla de Bragança e o Mirante de São Benedito!',
+      'Pilote uma voadeira de alumínio entre açaizeiros, miritizeiros e manguezais até a Orla de Bragança e o Trapiche do Caeté!',
     mechanics: [
       '8 estágios de boias luminosas (A, B, C) com barra regressiva de 10s',
       'Desvie de balseiros, bancos de areia e ilhotas de mururé com Turbo de Popa',
@@ -122,6 +124,81 @@ const MODE_CARDS: {
     accentColor: 'text-teal-300',
     borderClass: 'border-teal-400/60',
     buttonClass: 'bg-teal-400 hover:bg-teal-300 text-slate-950',
+  },
+  {
+    id: 'rising_tide',
+    title: '🌊 A Maré Subiu! (Ajuruteua)',
+    tag: 'NOVO · Sobrevivência 3D na Praia de Ajuruteua',
+    subtitle:
+      'A maré de Ajuruteua vai subir em 7 segundos! Corra e pule nos trapiches de madeira com a resposta correta antes que a água cubra a areia!',
+    mechanics: [
+      '6 ondas cronometradas com 12 trapiches elevados e placas luminosas',
+      'Comandos BNCC da sua série: múltiplos, equivalências, frações e equações',
+      '3 vidas · Fique seco no trapiche certo para multiplicar XP e BloxCoins!',
+    ],
+    accentColor: 'text-cyan-300',
+    borderClass: 'border-cyan-400/60',
+    buttonClass: 'bg-cyan-400 hover:bg-cyan-300 text-slate-950',
+  },
+  {
+    id: 'math_runner',
+    title: '⚡ Corredor Multiplicador',
+    tag: 'NOVO · Tropa de Mini-Robôs & Golem Numérico',
+    subtitle:
+      'Lidere uma tropa de mini-robôs em alta velocidade! Escolha o portão holográfico com a melhor operação matemática e esmague o Golem Numérico!',
+    mechanics: [
+      '8 pares de portões holográficos lado a lado (+, −, ×, ÷, %, potências)',
+      'Tropa dinâmica 3D em 60 FPS crescendo em tempo real a cada decisão',
+      'Arena Final com 3 muros numerados e batalha épica contra o Golem Numérico!',
+    ],
+    accentColor: 'text-violet-300',
+    borderClass: 'border-violet-400/60',
+    buttonClass: 'bg-violet-400 hover:bg-violet-300 text-slate-950',
+  },
+  {
+    id: 'prop_hunt',
+    title: '🎭 Esconde-Esconde (Prop Hunt)',
+    tag: 'NOVO · Solo vs Bots OU Sala Multiplayer Realtime',
+    subtitle:
+      'Vire paneiro de açaí, cone, vaso ou banquinho na Vila de Bragança! Use Bomba de Fumaça ou Radar Sonoro respondendo questões BNCC!',
+    mechanics: [
+      'Jogue na hora contra Bots inteligentes ou entre em Sala Multiplayer Online',
+      'Escondido: transforme-se em objetos 3D, trave posição e solte fumaça',
+      'Pegador: investigue objetos suspeitos e ative o Radar Sonoro 3D por 6s!',
+    ],
+    accentColor: 'text-fuchsia-300',
+    borderClass: 'border-fuchsia-400/60',
+    buttonClass: 'bg-fuchsia-400 hover:bg-fuchsia-300 text-slate-950',
+  },
+  {
+    id: 'treasure_hunt',
+    title: '🧭 Caça ao Tesouro',
+    tag: 'NOVO · Dunas de Ajuruteua & Cadeado Numérico 3D',
+    subtitle:
+      'Use o Detector de Metais 3D com sonar progressivo pelas Dunas de Ajuruteua, desenterre 5 baús piratas e destrave cofres de 3 dígitos!',
+    mechanics: [
+      'Detector 3D com LED dinâmico (azul → amarelo → verde) e bipe de sonar',
+      '5 baús escondidos com roldanas numéricas (0–9) e 3 pistas BNCC encadeadas',
+      'Colecione as 5 relíquias bragantinas para ganhar o Bônus Máximo de XP e Coins!',
+    ],
+    accentColor: 'text-amber-300',
+    borderClass: 'border-amber-400/60',
+    buttonClass: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+  },
+  {
+    id: 'battle_royale',
+    title: '🎯 Batalha Royale Edu',
+    tag: 'NOVO · Arena Laser 10 Jogadores (Amigos + Bots)',
+    subtitle:
+      'Arena de Paintball de Energia na Ilha de Bragança! Sobreviva à Zona Segura holográfica e destrave Escudos + Super-Disparo Triplo com questões BNCC!',
+    mechanics: [
+      '10 competidores na ilha (amigos online + preenchimento automático com Bots em 8s)',
+      'Botão ATIRAR com mira inteligente + Zona Segura diminuindo a cada 25s',
+      'Abra Caixas de Suprimento ou use Recarga Turbo: acerte 1 questão = +50 Escudo & Super-Disparo 12s!',
+    ],
+    accentColor: 'text-rose-400',
+    borderClass: 'border-rose-500/60',
+    buttonClass: 'bg-rose-500 hover:bg-rose-400 text-white',
   },
 ];
 
@@ -280,6 +357,11 @@ export function GameModeSelector({
                   {card.id === 'vehicle_rally' && <Car className="h-6 w-6 text-yellow-300 shrink-0" />}
                   {card.id === 'penalty' && <Target className="h-6 w-6 text-emerald-300 shrink-0" />}
                   {card.id === 'caete_boat' && <Waves className="h-6 w-6 text-teal-300 shrink-0" />}
+                  {card.id === 'rising_tide' && <Waves className="h-6 w-6 text-cyan-300 shrink-0" />}
+                  {card.id === 'math_runner' && <Zap className="h-6 w-6 text-violet-300 shrink-0" />}
+                  {card.id === 'prop_hunt' && <Eye className="h-6 w-6 text-fuchsia-300 shrink-0" />}
+                  {card.id === 'treasure_hunt' && <Compass className="h-6 w-6 text-amber-300 shrink-0" />}
+                  {card.id === 'battle_royale' && <Target className="h-6 w-6 text-rose-400 shrink-0" />}
                   <h3 className="font-display text-2xl font-extrabold text-white">{card.title}</h3>
                 </div>
 

@@ -18,6 +18,7 @@ import {
   DuelActionPayload,
   MultiplayerMatchChannel,
 } from '../services/multiplayerService';
+import { isBotPlayer, sampleDuelBotTurn } from '../services/botSimulator';
 import { logQuestionAttempt } from '../services/researchTelemetry';
 import {
   AvatarEmote,
@@ -80,7 +81,7 @@ export function MathDuel1v1Game({
     };
   }, [session.players, student.grade, student.id, student.school, student.worldId]);
 
-  const isBotFallback = opponent.id === 'arena-bot-rival';
+  const isBotOpponent = isBotPlayer(opponent);
 
   // Cross-Grade Fair Play: questions loaded strictly from the local student's own BNCC worldId!
   const [questions] = useState<MathQuestion[]>(() =>
@@ -220,40 +221,72 @@ export function MathDuel1v1Game({
     };
   }, [advanceRound, session.channelName, student.id]);
 
-  // Bot fallback timer ONLY when playing solo without a second human in the room
+  // Bot AI opponent timer with grade-calibrated human reaction time (3.5s–8.5s) and 65%–80% accuracy
   useEffect(() => {
-    if (!isBotFallback || finished || roundLocked) return;
-    const delayMs = 6500 + Math.random() * 4500;
-    const timer = window.setTimeout(() => {
-      const st = animRef.current;
-      if (st.finished || st.roundLocked || st.round !== round) return;
-      st.roundLocked = true;
-      st.oppScore += 1;
-      st.streak = 0;
-      st.boltFromLeftToRight = false;
-      st.boltColor = 0xf43f5e;
-      st.boltTimer = 0.65;
-      st.leftHitTimer = 0.7;
-      soundEngine.playDuelBolt();
+    if (!isBotOpponent || finished || roundLocked) return;
+    let active = true;
+    let retryTimer: number | null = null;
 
-      const nextOpp = st.oppScore;
-      const nextMy = st.myScore;
-      const nextR = st.round + 1;
-      setRoundLocked(true);
-      setOppScore(nextOpp);
-      setBanner({
-        tone: 'opp_hit',
-        title: `⚡ ${opponent.name} acertou primeiro!`,
-        subtitle: 'Prepare-se para contra-atacar na próxima rodada!',
-      });
+    const scheduleBotAttempt = (isRetry = false) => {
+      const { delayMs, willHit } = sampleDuelBotTurn(student.worldId);
+      const waitMs = isRetry ? Math.round(2800 + Math.random() * 2000) : delayMs;
 
-      setTimeout(() => {
-        advanceRound(nextR, nextMy, nextOpp);
-      }, 1650);
-    }, delayMs);
+      retryTimer = window.setTimeout(() => {
+        if (!active) return;
+        const st = animRef.current;
+        if (st.finished || st.roundLocked || st.round !== round) return;
 
-    return () => window.clearTimeout(timer);
-  }, [advanceRound, finished, isBotFallback, opponent.name, round, roundLocked]);
+        if (!willHit && !isRetry) {
+          // Bot errou na primeira tentativa — exibe aviso discreto e tenta de novo em breve
+          setBanner({
+            tone: 'wrong',
+            title: `🤖 ${opponent.name} hesitou no cálculo!`,
+            subtitle: 'Aproveite a brecha e responda rápido para disparar primeiro!',
+          });
+          window.setTimeout(() => {
+            if (!active) return;
+            setBanner((prev) =>
+              prev?.title.includes('hesitou') ? null : prev
+            );
+          }, 1900);
+          scheduleBotAttempt(true);
+          return;
+        }
+
+        st.roundLocked = true;
+        st.oppScore += 1;
+        st.streak = 0;
+        st.boltFromLeftToRight = false;
+        st.boltColor = 0xf43f5e;
+        st.boltTimer = 0.65;
+        st.leftHitTimer = 0.7;
+        st.rightEmote = 'goal';
+        soundEngine.playDuelBolt();
+
+        const nextOpp = st.oppScore;
+        const nextMy = st.myScore;
+        const nextR = st.round + 1;
+        setRoundLocked(true);
+        setOppScore(nextOpp);
+        setBanner({
+          tone: 'opp_hit',
+          title: `⚡ ${opponent.name} disparou primeiro!`,
+          subtitle: 'Prepare-se para contra-atacar na próxima rodada!',
+        });
+
+        window.setTimeout(() => {
+          advanceRound(nextR, nextMy, nextOpp);
+        }, 1650);
+      }, waitMs);
+    };
+
+    scheduleBotAttempt(false);
+
+    return () => {
+      active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
+  }, [advanceRound, finished, isBotOpponent, opponent.name, round, roundLocked, student.worldId]);
 
   // Stun countdown timer after wrong answer
   useEffect(() => {
@@ -456,14 +489,10 @@ export function MathDuel1v1Game({
     const leftRig = createAvatarRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
-    if (student.equippedBack) {
-      leftRig.hatContainer.add(buildCosmeticRig(student.equippedBack).group);
-    }
-    if (student.equippedAura) {
-      leftRig.hatContainer.add(buildCosmeticRig(student.equippedAura).group);
-    }
     leftRig.root.position.set(-5.4, 0, 0);
     leftRig.root.rotation.y = Math.PI / 2;
     scene.add(leftRig.root);

@@ -460,7 +460,9 @@ export function ObbyCanvas({
     const avatarRig: AvatarRig = createAvatarRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
     scene.add(avatarRig.root);
 

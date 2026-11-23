@@ -22,6 +22,12 @@ import { getQuestionsForMode, recordAnsweredQuestion } from '../data/questionEng
 import { getDifficultyConfig, getWorldById } from '../data/worlds';
 import { createAnswerPadTexture } from '../game/textures';
 import { KartPeerState, MultiplayerMatchChannel } from '../services/multiplayerService';
+import {
+  createKartBotSimState,
+  isBotPlayer,
+  stepKartBot,
+  type KartBotSimState,
+} from '../services/botSimulator';
 import { logQuestionAttempt } from '../services/researchTelemetry';
 import {
   MathQuestion,
@@ -480,6 +486,8 @@ export function VehicleRallyGame({
       curY: number;
       curYaw: number;
       lastSeen: number;
+      isBot?: boolean;
+      botSim?: KartBotSimState;
     }
     const mpPeers = new Map<string, PeerKartEntry>();
     const peerPt = new THREE.Vector3();
@@ -490,7 +498,10 @@ export function VehicleRallyGame({
     let mpBonusAwarded = 0;
     let myFinishTime: number | undefined;
 
-    const ensurePeerKart = (peerState: KartPeerState) => {
+    const ensurePeerKart = (
+      peerState: KartPeerState,
+      botOptions?: { isBot: boolean; slotIdx: number; seed: number }
+    ) => {
       const existing = mpPeers.get(peerState.id);
       if (existing) {
         existing.state = peerState;
@@ -514,35 +525,49 @@ export function VehicleRallyGame({
         curY: peerState.y,
         curYaw: peerState.rotY,
         lastSeen: performance.now(),
+        isBot: botOptions?.isBot ?? false,
+        botSim: botOptions?.isBot
+          ? createKartBotSimState(
+              peerState.id,
+              botOptions.slotIdx,
+              peerState.s,
+              peerState.lateral,
+              botOptions.seed
+            )
+          : undefined,
       };
       mpPeers.set(peerState.id, entry);
       return entry;
     };
 
     if (multiplayerSession) {
-      // Pre-spawn connected room players along starting grid
+      // Pre-spawn connected room players (humans + auto-filled Bragantine bots) along starting grid
       let slotIdx = 0;
       multiplayerSession.players.forEach((p) => {
         if (p.id === student.id) return;
         const gridLat = ((slotIdx % 3) - 1) * 3.8;
         const gridS = Math.max(2, 10 - Math.floor(slotIdx / 3) * 4.5);
+        const botFlag = isBotPlayer(p);
+        ensurePeerKart(
+          {
+            id: p.id,
+            name: p.name,
+            grade: p.grade,
+            avatarColor: p.avatarColor,
+            equippedHat: p.equippedHat,
+            equippedJersey: p.equippedJersey,
+            s: gridS,
+            lateral: gridLat,
+            y: 0,
+            speed: 0,
+            rotY: 0,
+            finished: false,
+            finishTime: null,
+            updatedAt: Date.now(),
+          },
+          { isBot: botFlag, slotIdx, seed: multiplayerSession.seed }
+        );
         slotIdx++;
-        ensurePeerKart({
-          id: p.id,
-          name: p.name,
-          grade: p.grade,
-          avatarColor: p.avatarColor,
-          equippedHat: p.equippedHat,
-          equippedJersey: p.equippedJersey,
-          s: gridS,
-          lateral: gridLat,
-          y: 0,
-          speed: 0,
-          rotY: 0,
-          finished: false,
-          finishTime: null,
-          updatedAt: Date.now(),
-        });
       });
 
       mpChannel = new MultiplayerMatchChannel<KartPeerState>(
@@ -1539,7 +1564,12 @@ export function VehicleRallyGame({
     const kartRig = createKartRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      'sport_kart',
+      undefined,
+      undefined,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
     kartRig.root.rotation.order = 'YXZ'; // Clean yaw + uphill/downhill bridge pitch!
     scene.add(kartRig.root);
@@ -2104,7 +2134,32 @@ export function VehicleRallyGame({
         const nowMs = performance.now();
         const lerpAlpha = Math.min(1, dt * 12);
         for (const [peerId, entry] of mpPeers.entries()) {
-          if (nowMs - entry.lastSeen > 12000 && !entry.state.finished) {
+          if (entry.isBot && entry.botSim) {
+            if (raceStarted) {
+              const bSample = sampleSplineAtS(
+                THREE.MathUtils.clamp(entry.botSim.s, 0, totalLength - 2),
+                peerPt,
+                peerTan,
+                peerRight
+              );
+              const stepped = stepKartBot(
+                entry.botSim,
+                dt,
+                elapsed,
+                finishS,
+                kartS,
+                bSample.curvature,
+                MAX_LATERAL - 0.8
+              );
+              entry.state.s = stepped.s;
+              entry.state.lateral = stepped.lateral;
+              entry.state.speed = stepped.speed;
+              entry.state.finished = stepped.finished;
+              entry.state.finishTime = entry.botSim.finishTime;
+              entry.state.rotY = bSample.yaw;
+              entry.lastSeen = nowMs;
+            }
+          } else if (nowMs - entry.lastSeen > 12000 && !entry.state.finished) {
             scene.remove(entry.rig.root);
             mpPeers.delete(peerId);
             continue;
@@ -2129,7 +2184,16 @@ export function VehicleRallyGame({
           while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
           entry.curYaw += yawDiff * lerpAlpha;
           entry.rig.root.rotation.set(0, entry.curYaw, 0);
-          animateKartRig(entry.rig, entry.state.speed, 0, entry.state.speed > 44, 0, tSec, dt);
+          const botBoostActive = Boolean(entry.botSim && entry.botSim.nitroTimer > 0);
+          animateKartRig(
+            entry.rig,
+            entry.state.speed,
+            0,
+            botBoostActive || entry.state.speed > 44,
+            0,
+            tSec,
+            dt
+          );
         }
       }
 

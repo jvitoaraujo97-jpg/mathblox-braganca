@@ -1,11 +1,21 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { animateAvatarRig, AvatarRig, createAvatarRig, updateAvatarHat } from '../game/avatarBuilder';
+import {
+  animateAvatarRig,
+  AvatarRig,
+  createAvatarRig,
+  updateAvatarAura,
+  updateAvatarBack,
+  updateAvatarHat,
+} from '../game/avatarBuilder';
 
 interface AvatarPreview3DProps {
   avatarColor: string;
   equippedHat: string | null;
+  equippedJersey?: string | null;
+  equippedBack?: string | null;
+  equippedAura?: string | null;
   className?: string;
 }
 
@@ -20,7 +30,14 @@ const isSoftwareGl = (() => {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 })();
 
-export function AvatarPreview3D({ avatarColor, equippedHat, className = '' }: AvatarPreview3DProps) {
+export function AvatarPreview3D({
+  avatarColor,
+  equippedHat,
+  equippedJersey = null,
+  equippedBack = null,
+  equippedAura = null,
+  className = '',
+}: AvatarPreview3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const rigRef = useRef<AvatarRig | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -74,7 +91,13 @@ export function AvatarPreview3D({ avatarColor, equippedHat, className = '' }: Av
     pedestal.position.y = -0.1;
     scene.add(pedestal);
 
-    const rig = createAvatarRig(avatarColor, equippedHat);
+    const rig = createAvatarRig(
+      avatarColor,
+      equippedHat,
+      equippedJersey,
+      equippedBack,
+      equippedAura
+    );
     rigRef.current = rig;
     scene.add(rig.root);
 
@@ -135,7 +158,7 @@ export function AvatarPreview3D({ avatarColor, equippedHat, className = '' }: Av
     };
   }, []);
 
-  // Update avatar color or hat live without recreating WebGL context
+  // Rebuild torso/outfit live when avatarColor or equippedJersey changes (preserving all 3 accessory slots)
   useEffect(() => {
     const scene = sceneRef.current;
     const prevRig = rigRef.current;
@@ -143,17 +166,36 @@ export function AvatarPreview3D({ avatarColor, equippedHat, className = '' }: Av
 
     const currentRotY = prevRig.root.rotation.y;
     scene.remove(prevRig.root);
-    const nextRig = createAvatarRig(avatarColor, equippedHat);
+    const nextRig = createAvatarRig(
+      avatarColor,
+      equippedHat,
+      equippedJersey,
+      equippedBack,
+      equippedAura
+    );
     nextRig.root.rotation.y = currentRotY;
     scene.add(nextRig.root);
     rigRef.current = nextRig;
-  }, [avatarColor]);
+  }, [avatarColor, equippedJersey]);
 
+  // Update each accessory slot independently (never wiping the other slots)
   useEffect(() => {
     if (rigRef.current) {
       updateAvatarHat(rigRef.current, equippedHat);
     }
   }, [equippedHat]);
+
+  useEffect(() => {
+    if (rigRef.current) {
+      updateAvatarBack(rigRef.current, equippedBack);
+    }
+  }, [equippedBack]);
+
+  useEffect(() => {
+    if (rigRef.current) {
+      updateAvatarAura(rigRef.current, equippedAura);
+    }
+  }, [equippedAura]);
 
   return (
     <div

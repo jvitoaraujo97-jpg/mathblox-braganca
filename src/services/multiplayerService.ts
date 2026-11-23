@@ -184,9 +184,12 @@ export class MultiplayerLobbyClient {
     this.emitPlayers();
   }
 
-  public triggerStartMatch(): void {
+  public triggerStartMatch(customPlayers?: MultiplayerPlayerInfo[]): void {
     if (this.started) return;
-    const players = this.getSortedPlayers();
+    const players =
+      customPlayers && customPlayers.length > 0
+        ? customPlayers.slice(0, this.maxPlayers)
+        : this.getSortedPlayers();
     const seed = Date.now();
 
     if (this.bc) {

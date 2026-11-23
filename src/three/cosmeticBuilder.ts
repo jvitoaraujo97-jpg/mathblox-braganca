@@ -29,6 +29,44 @@ export function normalizeCosmeticId(rawId: string | null | undefined): string | 
   }
 }
 
+export type CosmeticSlot = 'hat' | 'back' | 'aura';
+
+const AURA_COSMETIC_IDS = new Set<string>([
+  'fire_aura',
+  'lightning_aura',
+  'speed_trail',
+  'star_orbit',
+  'shadow_aura',
+  'champion_aura',
+  'aura_raios',
+  'aura_fogo_azul',
+  'aura_galaxia',
+  'aura_mangue',
+]);
+
+const BACK_COSMETIC_IDS = new Set<string>([
+  'hero_cape',
+  'jetpack_wings',
+  'nitro_twin',
+  'golden_cape',
+  'legend_shield',
+  'back_jetpack',
+  'back_asas_guara',
+  'back_capa_heroi',
+  'back_katana',
+  'back_prancha_ajuruteua',
+  'back_tanque_nitro',
+  'back_mochila_escolar',
+]);
+
+export function getCosmeticSlot(rawId: string | null | undefined): CosmeticSlot | null {
+  const id = normalizeCosmeticId(rawId);
+  if (!id) return null;
+  if (AURA_COSMETIC_IDS.has(id) || id.startsWith('aura_')) return 'aura';
+  if (BACK_COSMETIC_IDS.has(id) || id.startsWith('back_')) return 'back';
+  return 'hat';
+}
+
 export function buildCosmeticMesh(itemId: string): THREE.Group {
   return buildCosmeticRig(itemId).group;
 }
@@ -592,12 +630,357 @@ export function buildCosmeticRig(rawItemId: string | null): BuiltCosmetic {
     centerCrest.position.set(0, backY, backZ - 0.07);
 
     group.add(hexOuter, hexInner, centerCrest);
+  } else if (itemId === 'hat_capacete_grau') {
+    // Capacete de Grau / Motocross com viseira espelhada e pala esportiva
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.22, metalness: 0.45 });
+    const blackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3, metalness: 0.5 });
+    const visorMat = new THREE.MeshStandardMaterial({
+      color: 0x0284c7,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.4,
+      roughness: 0.08,
+      metalness: 0.92,
+    });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.56, 22, 18), shellMat);
+    shell.position.set(0, -0.24, -0.02);
+    shell.scale.set(1.0, 0.96, 1.12);
+    const peak = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.07, 0.52), blackMat);
+    peak.position.set(0, 0.14, 0.38);
+    peak.rotation.x = 0.22;
+    const chinBar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.22, 0.48), blackMat);
+    chinBar.position.set(0, -0.46, 0.24);
+    const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.22, 0.14), visorMat);
+    goggles.position.set(0, -0.22, 0.42);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.62, 0.95), blackMat);
+    stripe.position.set(0, -0.04, -0.02);
+    group.add(shell, peak, chinBar, goggles, stripe);
+  } else if (itemId === 'hat_marujada') {
+    // Chapéu da Marujada de Bragança: aba larga decorada com plumas brancas/vermelhas e fitas coloridas pendentes
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.42 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35 });
+    const blueMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.35 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.8 });
+
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.82, 0.07, 24), baseMat);
+    brim.position.y = 0.04;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.46, 0.34, 22), baseMat);
+    crown.position.y = 0.22;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.47, 0.1, 22), redMat);
+    band.position.y = 0.12;
+    // Plumas festivas no topo
+    for (let p = -1; p <= 1; p++) {
+      const plume = new THREE.Mesh(
+        new THREE.ConeGeometry(0.11, 0.46, 8),
+        p === 0 ? redMat : p === -1 ? blueMat : goldMat
+      );
+      plume.position.set(p * 0.18, 0.56, 0.12);
+      plume.rotation.z = -p * 0.22;
+      group.add(plume);
+    }
+    // Fitas coloridas pendentes atrás
+    const ribbonColors = [redMat, blueMat, goldMat, redMat];
+    ribbonColors.forEach((rm, idx) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.58, 0.03), rm);
+      rib.position.set(-0.21 + idx * 0.14, -0.24, -0.48);
+      rib.rotation.x = 0.14;
+      group.add(rib);
+    });
+    group.add(brim, crown, band);
+  } else if (itemId === 'hat_astronauta') {
+    // Capacete Espacial com Viseira Dourada Reflexiva
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.45 });
+    const goldVisorMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0xca8a04,
+      emissiveIntensity: 0.4,
+      roughness: 0.06,
+      metalness: 0.95,
+    });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.62, 24, 20), whiteMat);
+    shell.position.set(0, -0.24, 0);
+    const visor = new THREE.Mesh(
+      new THREE.SphereGeometry(0.56, 20, 16, -Math.PI * 0.36, Math.PI * 0.72, Math.PI * 0.22, Math.PI * 0.52),
+      goldVisorMat
+    );
+    visor.position.set(0, -0.24, 0.11);
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.065, 10, 24), whiteMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.y = -0.6;
+    group.add(shell, visor, collar);
+  } else if (itemId === 'hat_ninja') {
+    // Bandana Ninja Rubro-Negra com placa metálica e pontas esvoaçantes
+    const redCloth = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.6 });
+    const plateMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.9 });
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.16, 0.68), redCloth);
+    band.position.set(0, -0.12, 0);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.06), plateMat);
+    plate.position.set(0, -0.12, 0.35);
+    const tail1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.06, 0.62), redCloth);
+    tail1.position.set(-0.14, -0.16, -0.64);
+    tail1.name = 'ninja_tail_1';
+    const tail2 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.06, 0.54), redCloth);
+    tail2.position.set(0.14, -0.22, -0.6);
+    tail2.name = 'ninja_tail_2';
+    group.add(band, plate, tail1, tail2);
+  } else if (itemId === 'hat_pirata') {
+    // Chapéu Tricórnio de Pirata escuro com borda dourada e emblema
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.58 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.22, metalness: 0.85 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 0.34, 18), darkMat);
+    crown.position.y = 0.2;
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.78, 0.08, 3), darkMat);
+    brim.position.y = 0.06;
+    brim.rotation.y = Math.PI / 6;
+    const trim = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.035, 8, 22), goldMat);
+    trim.rotation.x = Math.PI / 2;
+    trim.position.y = 0.11;
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), whiteMat);
+    skull.position.set(0, 0.26, 0.4);
+    group.add(crown, brim, trim, skull);
+  } else if (itemId === 'hat_juliete') {
+    // Óculos Juliete Espelhado Iridescente esportivo
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.18, metalness: 0.88 });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0xf97316,
+      emissiveIntensity: 0.65,
+      roughness: 0.06,
+      metalness: 0.92,
+    });
+    const eyeY = -0.24;
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.08), frameMat);
+    bridge.position.set(0, eyeY + 0.02, 0.34);
+    for (const side of [-1, 1]) {
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.17, 0.06), lensMat);
+      lens.position.set(side * 0.19, eyeY, 0.35);
+      lens.rotation.y = -side * 0.18;
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.56), frameMat);
+      arm.position.set(side * 0.35, eyeY + 0.02, 0.08);
+      group.add(lens, arm);
+    }
+    group.add(bridge);
+  } else if (itemId === 'hat_fone_gamer') {
+    // Headset Gamer RGB com arco e almofadas iluminadas
+    const blackMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.6 });
+    const rgbCyan = new THREE.MeshStandardMaterial({
+      color: 0x00f5d4,
+      emissive: 0x00f5d4,
+      emissiveIntensity: 1.6,
+    });
+    const rgbPink = new THREE.MeshStandardMaterial({
+      color: 0xec4899,
+      emissive: 0xec4899,
+      emissiveIntensity: 1.6,
+    });
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.055, 10, 24, Math.PI), blackMat);
+    arch.position.set(0, -0.14, 0);
+    group.add(arch);
+    for (const side of [-1, 1]) {
+      const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 16), blackMat);
+      cup.rotation.z = Math.PI / 2;
+      cup.position.set(side * 0.38, -0.26, 0);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.13, 0.024, 8, 18), side === -1 ? rgbCyan : rgbPink);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(side * 0.44, -0.26, 0);
+      group.add(cup, ring);
+    }
+    const mic = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 8), blackMat);
+    mic.rotation.x = Math.PI / 2;
+    mic.position.set(-0.34, -0.38, 0.2);
+    group.add(mic);
+  } else if (itemId === 'hat_palha') {
+    // Chapéu de Palha Regional com aba larga e fita vermelha
+    const strawMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.78 });
+    const redBandMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.86, 0.06, 24), strawMat);
+    brim.position.y = 0.04;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.46, 0.32, 20), strawMat);
+    crown.position.y = 0.22;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.47, 0.08, 20), redBandMat);
+    band.position.y = 0.1;
+    group.add(brim, crown, band);
+  } else if (itemId === 'hat_coroa_diamante') {
+    // Coroa de Diamante dourada com gemas ciano brilhantes
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.9, roughness: 0.18 });
+    const diamondMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x00f5d4,
+      emissiveIntensity: 1.4,
+      roughness: 0.08,
+      metalness: 0.35,
+    });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.42, 0.2, 24), goldMat);
+    base.position.y = 0.1;
+    group.add(base);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const spike = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.32, 6), goldMat);
+      spike.position.set(Math.cos(ang) * 0.4, 0.34, Math.sin(ang) * 0.4);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.08, 0), diamondMat);
+      gem.position.set(Math.cos(ang) * 0.42, 0.14, Math.sin(ang) * 0.42);
+      const tipGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), diamondMat);
+      tipGem.position.set(Math.cos(ang) * 0.4, 0.5, Math.sin(ang) * 0.4);
+      group.add(spike, gem, tipGem);
+    }
+  } else if (itemId === 'back_jetpack') {
+    // Mochila a Jato (Jetpack) com dois cilindros metálicos e chamas azuis suaves na base
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.85 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 });
+    const flameMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x00f5d4,
+      emissiveIntensity: 1.9,
+      roughness: 0.1,
+    });
+    const backY = -1.06;
+    const backZ = -0.34;
+    const harness = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.46, 0.16), darkMat);
+    harness.position.set(0, backY + 0.04, backZ + 0.06);
+    group.add(harness);
+    for (const side of [-1, 1]) {
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.15, 0.68, 16), metalMat);
+      cyl.position.set(side * 0.22, backY, backZ);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 12, 10), darkMat);
+      cap.position.set(side * 0.22, backY + 0.34, backZ);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.36, 10), flameMat);
+      flame.rotation.x = Math.PI;
+      flame.position.set(side * 0.22, backY - 0.52, backZ);
+      flame.name = `nitro_flame_${side}`;
+      group.add(cyl, cap, flame);
+    }
+  } else if (itemId === 'back_asas_guara') {
+    // Asas do Guará Vermelho com leve batimento animado
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      emissive: 0x991b1b,
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.7 });
+    const backY = -1.04;
+    const backZ = -0.28;
+    for (const side of [-1, 1]) {
+      const wingPivot = new THREE.Group();
+      wingPivot.position.set(side * 0.16, backY + 0.16, backZ);
+      wingPivot.name = side === -1 ? 'guara_wing_left' : 'guara_wing_right';
+      const feather1 = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.24, 0.06), redMat);
+      feather1.position.set(side * 0.44, 0.12, -0.06);
+      feather1.rotation.z = -side * 0.28;
+      const feather2 = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.2, 0.05), redMat);
+      feather2.position.set(side * 0.36, -0.1, -0.08);
+      feather2.rotation.z = -side * 0.14;
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.07), goldMat);
+      tip.position.set(side * 0.82, 0.24, -0.06);
+      tip.rotation.z = -side * 0.32;
+      wingPivot.add(feather1, feather2, tip);
+      group.add(wingPivot);
+    }
+  } else if (itemId === 'back_capa_heroi') {
+    // Capa de Super-Herói vermelha/dourada ondulante
+    const capeMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.46 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.85 });
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.12, 0.5), goldMat);
+    collar.position.set(0, -0.7, 0);
+    const capePivot = new THREE.Group();
+    capePivot.position.set(0, -0.7, -0.28);
+    capePivot.name = 'waving_cape_pivot';
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.24, 0.06), capeMat);
+    body.position.set(0, -0.56, 0);
+    body.rotation.x = 0.16;
+    const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), goldMat);
+    emblem.position.set(0, -0.45, -0.05);
+    emblem.scale.set(1.1, 1.25, 0.3);
+    capePivot.add(body, emblem);
+    group.add(collar, capePivot);
+  } else if (itemId === 'back_katana') {
+    // Katanas Cruzadas (duas espadas samurais em X nas costas)
+    const sheathMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.45 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.2, metalness: 0.85 });
+    const wrapMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6 });
+    const backY = -1.04;
+    const backZ = -0.3;
+    for (const side of [-1, 1]) {
+      const sword = new THREE.Group();
+      sword.position.set(0, backY, backZ);
+      sword.rotation.z = side * 0.62;
+      const sheath = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.18, 0.06), sheathMat);
+      const tsuba = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.14), goldMat);
+      tsuba.position.y = 0.56;
+      const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.34, 8), wrapMat);
+      hilt.position.y = 0.74;
+      sword.add(sheath, tsuba, hilt);
+      group.add(sword);
+    }
+  } else if (itemId === 'back_prancha_ajuruteua') {
+    // Prancha de Surf Ajuruteua listrada tropical
+    const tealMat = new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.25, metalness: 0.2 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3 });
+    const coralMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.3 });
+    const boardGroup = new THREE.Group();
+    boardGroup.position.set(0, -1.02, -0.3);
+    boardGroup.rotation.z = 0.24;
+    const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 1.48, 14), tealMat);
+    deck.scale.set(1.15, 1, 0.24);
+    const stripe1 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.14), yellowMat);
+    stripe1.position.y = 0.22;
+    const stripe2 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.14, 0.14), coralMat);
+    stripe2.position.y = -0.18;
+    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 4), yellowMat);
+    fin.rotation.x = -Math.PI / 2;
+    fin.position.set(0, -0.52, -0.12);
+    boardGroup.add(deck, stripe1, stripe2, fin);
+    group.add(boardGroup);
+  } else if (itemId === 'back_tanque_nitro') {
+    // Cilindro de Nitro Azul esportivo metálico com manômetro
+    const blueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.2, metalness: 0.82 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.16, metalness: 0.92 });
+    const redValveMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.3 });
+    const backY = -1.06;
+    const backZ = -0.34;
+    const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.78, 18), blueMat);
+    tank.position.set(0, backY, backZ);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 12), blueMat);
+    dome.position.set(0, backY + 0.38, backZ);
+    const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 10), chromeMat);
+    valve.position.set(0, backY + 0.56, backZ);
+    const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.025, 8, 14), redValveMat);
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(0, backY + 0.62, backZ);
+    const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12), chromeMat);
+    gauge.rotation.x = Math.PI / 2;
+    gauge.position.set(0.14, backY + 0.48, backZ - 0.12);
+    group.add(tank, dome, valve, wheel, gauge);
+  } else if (itemId === 'back_mochila_escolar') {
+    // Mochila Gamer Neon preta com contornos verdes brilhantes
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55 });
+    const neonGreen = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x22c55e,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const backY = -1.08;
+    const backZ = -0.34;
+    const mainPack = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.76, 0.3), bagMat);
+    mainPack.position.set(0, backY, backZ);
+    const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.32, 0.12), bagMat);
+    pocket.position.set(0, backY - 0.16, backZ - 0.18);
+    const neonTrimTop = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.06, 0.32), neonGreen);
+    neonTrimTop.position.set(0, backY + 0.28, backZ);
+    const neonTrimPocket = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.14), neonGreen);
+    neonTrimPocket.position.set(0, backY - 0.02, backZ - 0.18);
+    group.add(mainPack, pocket, neonTrimTop, neonTrimPocket);
   } else if (
     itemId === 'speed_trail' ||
     itemId === 'star_orbit' ||
     itemId === 'fire_aura' ||
     itemId === 'shadow_aura' ||
-    itemId === 'champion_aura'
+    itemId === 'champion_aura' ||
+    itemId === 'aura_raios' ||
+    itemId === 'aura_fogo_azul' ||
+    itemId === 'aura_galaxia' ||
+    itemId === 'aura_mangue'
   ) {
     hasFireAura = true;
     const auraRoot = new THREE.Group();
@@ -834,6 +1217,117 @@ export function buildCosmeticRig(rawItemId: string | null): BuiltCosmetic {
       auraRoot.userData.rings = rings;
       auraRoot.userData.orbs = orbs;
       auraRoot.userData.hslMaterials = hslMaterials;
+    } else if (itemId === 'aura_raios') {
+      // Raios Elétricos azul/amarelo orbitando o avatar
+      const yellowMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.7,
+      });
+      const blueMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 1.6,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.035, 10, 28), blueMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = feetY + 0.08;
+      auraRoot.add(ring);
+
+      const sparks: THREE.Mesh[] = [];
+      const sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
+      for (let i = 0; i < 12; i++) {
+        const sp = new THREE.Mesh(sparkGeo, i % 2 === 0 ? yellowMat : blueMat);
+        sp.scale.set(0.65, 1.8, 0.65);
+        auraRoot.add(sp);
+        sparks.push(sp);
+        fireParticles.push(sp);
+      }
+      auraRoot.userData.ring = ring;
+      auraRoot.userData.sparks = sparks;
+    } else if (itemId === 'aura_fogo_azul') {
+      // Chamas Azuis subindo em espiral
+      const cyanFlameMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x00f5d4,
+        emissiveIntensity: 1.8,
+      });
+      const deepBlueMat = new THREE.MeshStandardMaterial({
+        color: 0x2563eb,
+        emissive: 0x1d4ed8,
+        emissiveIntensity: 1.6,
+      });
+      const emberRing = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.042, 12, 32), cyanFlameMat);
+      emberRing.rotation.x = Math.PI / 2;
+      emberRing.position.y = feetY + 0.06;
+      auraRoot.add(emberRing);
+
+      const flames: THREE.Mesh[] = [];
+      const flameGeo = new THREE.OctahedronGeometry(0.14, 0);
+      for (let i = 0; i < 12; i++) {
+        const fl = new THREE.Mesh(flameGeo, i % 2 === 0 ? cyanFlameMat : deepBlueMat);
+        fl.scale.set(0.78, 1.5, 0.78);
+        auraRoot.add(fl);
+        flames.push(fl);
+        fireParticles.push(fl);
+      }
+      auraRoot.userData.emberRing = emberRing;
+      auraRoot.userData.flames = flames;
+    } else if (itemId === 'aura_galaxia') {
+      // Órbita Galáctica: anel inclinado roxo/ciano + pequenas estrelas
+      const purpleRingMat = new THREE.MeshStandardMaterial({
+        color: 0xa855f7,
+        emissive: 0x7e22ce,
+        emissiveIntensity: 1.5,
+      });
+      const cyanStarMat = new THREE.MeshStandardMaterial({
+        color: 0x67e8f9,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 1.8,
+      });
+      const galaxyRing = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.04, 12, 36), purpleRingMat);
+      galaxyRing.position.y = bodyCenterY;
+      galaxyRing.rotation.x = 1.15;
+      auraRoot.add(galaxyRing);
+
+      const stars: THREE.Mesh[] = [];
+      const starGeo = new THREE.OctahedronGeometry(0.11, 0);
+      for (let i = 0; i < 10; i++) {
+        const st = new THREE.Mesh(starGeo, i % 2 === 0 ? cyanStarMat : purpleRingMat);
+        auraRoot.add(st);
+        stars.push(st);
+        fireParticles.push(st);
+      }
+      auraRoot.userData.galaxyRing = galaxyRing;
+      auraRoot.userData.stars = stars;
+    } else if (itemId === 'aura_mangue') {
+      // Energia Esmeralda do Mangue: vagalumes & folhas verde-douradas flutuando
+      const emeraldMat = new THREE.MeshStandardMaterial({
+        color: 0x10b981,
+        emissive: 0x059669,
+        emissiveIntensity: 1.5,
+      });
+      const fireflyMat = new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xfacc15,
+        emissiveIntensity: 1.8,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.036, 10, 30), emeraldMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = feetY + 0.08;
+      auraRoot.add(ring);
+
+      const motes: THREE.Mesh[] = [];
+      const moteGeo = new THREE.OctahedronGeometry(0.11, 0);
+      for (let i = 0; i < 12; i++) {
+        const m = new THREE.Mesh(moteGeo, i % 3 === 0 ? fireflyMat : emeraldMat);
+        m.scale.set(1.1, 0.65, 1.1);
+        auraRoot.add(m);
+        motes.push(m);
+        fireParticles.push(m);
+      }
+      auraRoot.userData.ring = ring;
+      auraRoot.userData.motes = motes;
     }
 
     group.add(auraRoot);
@@ -842,9 +1336,11 @@ export function buildCosmeticRig(rawItemId: string | null): BuiltCosmetic {
   return { group, fireParticles, hasFireAura };
 }
 
+const _auraTargetScale = new THREE.Vector3();
+
 /**
- * Atualiza em tempo real (60 FPS) todas as Auras 3D e acessórios dinâmicos (capa, chamas de nitro, bandana)
- * tanto no Palco 3D da Loja quanto em todas as modalidades 3D (Praça, Obby, Sobrevivência, Corrida e Kart).
+ * Atualiza em tempo real (60 FPS) todas as Auras 3D e acessórios dinâmicos (capa, asas, chamas de nitro, bandana)
+ * simultaneamente nos subgrupos slot_hat, slot_back e slot_aura, sem conflito de referência.
  */
 export function animateEquippedAuras(
   avatarRoot: THREE.Object3D,
@@ -855,6 +1351,7 @@ export function animateEquippedAuras(
   const bodyCenterY = -1.15;
   const effectiveElapsed = isFarmingAura ? elapsedTime * 2.2 : elapsedTime;
   const targetScale = isFarmingAura ? 1.85 : 1.0;
+  _auraTargetScale.set(targetScale, targetScale, targetScale);
 
   avatarRoot.traverse((obj) => {
     if (obj.name === 'waving_cape_pivot') {
@@ -866,10 +1363,14 @@ export function animateEquippedAuras(
       obj.rotation.x = -0.25 + Math.sin(effectiveElapsed * 8) * 0.15;
     } else if (obj.name === 'ninja_tail_2') {
       obj.rotation.x = -0.35 + Math.cos(effectiveElapsed * 8) * 0.15;
+    } else if (obj.name === 'guara_wing_left') {
+      obj.rotation.y = 0.25 + Math.sin(effectiveElapsed * 5.2) * 0.22;
+    } else if (obj.name === 'guara_wing_right') {
+      obj.rotation.y = -0.25 - Math.sin(effectiveElapsed * 5.2) * 0.22;
     }
 
     if (obj.name !== 'equipped_aura_root') return;
-    obj.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.15);
+    obj.scale.lerp(_auraTargetScale, 0.15);
     const auraType = obj.userData.auraType as string;
 
     if (auraType === 'speed_trail') {
@@ -988,9 +1489,64 @@ export function animateEquippedAuras(
         m.color.setHSL(hue, 0.95, 0.55);
         m.emissive.setHSL(hue, 0.95, 0.48);
       });
+    } else if (auraType === 'aura_raios') {
+      const ring = obj.userData.ring as THREE.Mesh | undefined;
+      if (ring) ring.rotation.z = effectiveElapsed * 4.5;
+      const sparks = (obj.userData.sparks as THREE.Mesh[]) || [];
+      sparks.forEach((sp, idx) => {
+        const ang = effectiveElapsed * 5.5 + (idx / sparks.length) * Math.PI * 2;
+        const r = 0.82 + Math.sin(effectiveElapsed * 14 + idx * 1.7) * 0.14;
+        sp.position.set(Math.cos(ang) * r, feetY + 0.2 + ((effectiveElapsed * 2.5 + idx * 0.19) % 2.1), Math.sin(ang) * r);
+        sp.rotation.y = effectiveElapsed * 6;
+      });
+    } else if (auraType === 'aura_fogo_azul') {
+      const emberRing = obj.userData.emberRing as THREE.Mesh | undefined;
+      if (emberRing) emberRing.rotation.z = -effectiveElapsed * 2.6;
+      const flames = (obj.userData.flames as THREE.Mesh[]) || [];
+      flames.forEach((fl, idx) => {
+        const cycle = (effectiveElapsed * 1.05 + idx / flames.length) % 1;
+        const ang = (idx / flames.length) * Math.PI * 2 + cycle * 2.8;
+        const radius = 0.8 * (1 - cycle * 0.25);
+        fl.position.set(Math.cos(ang) * radius, feetY + 0.12 + cycle * 2.25, Math.sin(ang) * radius);
+        const s = Math.max(0.18, 1.12 * (1 - cycle * 0.72));
+        fl.scale.set(s * 0.75, s * 1.45, s * 0.75);
+      });
+    } else if (auraType === 'aura_galaxia') {
+      const gRing = obj.userData.galaxyRing as THREE.Mesh | undefined;
+      if (gRing) {
+        gRing.rotation.z = effectiveElapsed * 1.8;
+        gRing.rotation.y = effectiveElapsed * 0.9;
+      }
+      const stars = (obj.userData.stars as THREE.Mesh[]) || [];
+      stars.forEach((st, idx) => {
+        const ang = effectiveElapsed * 2.4 + (idx / stars.length) * Math.PI * 2;
+        st.position.set(
+          Math.cos(ang) * 1.02,
+          bodyCenterY + Math.sin(ang * 2 + effectiveElapsed * 2) * 0.55,
+          Math.sin(ang) * 1.02
+        );
+        st.rotation.x = effectiveElapsed * 3;
+        st.rotation.y = effectiveElapsed * 4;
+      });
+    } else if (auraType === 'aura_mangue') {
+      const ring = obj.userData.ring as THREE.Mesh | undefined;
+      if (ring) ring.rotation.z = effectiveElapsed * 1.6;
+      const motes = (obj.userData.motes as THREE.Mesh[]) || [];
+      motes.forEach((m, idx) => {
+        const ang = effectiveElapsed * 1.8 + (idx / motes.length) * Math.PI * 2;
+        const r = 0.85 + Math.sin(effectiveElapsed * 2.5 + idx) * 0.16;
+        m.position.set(
+          Math.cos(ang) * r,
+          feetY + 0.35 + ((effectiveElapsed * 0.75 + idx * 0.22) % 2.0),
+          Math.sin(ang) * r
+        );
+        m.rotation.y = effectiveElapsed * 2.5;
+      });
     }
   });
 }
+
+export const updateAvatarAnimations = animateEquippedAuras;
 
 const thumbnailCache = new Map<string, string>();
 let sharedThumbRenderer: THREE.WebGLRenderer | null = null;

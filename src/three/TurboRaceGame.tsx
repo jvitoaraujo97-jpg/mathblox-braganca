@@ -633,11 +633,13 @@ export function TurboRaceGame({
     finishFloor.position.set(0, 0.05, finishZ);
     scene.add(finishFloor);
 
-    // Build Player R6 Avatar with equipped Brasileirão Jersey, Hat & Animated Aura
+    // Build Player R6 Avatar with all 4 equipped wardrobe slots
     const avatarRig: AvatarRig = createAvatarRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
     scene.add(avatarRig.root);
 

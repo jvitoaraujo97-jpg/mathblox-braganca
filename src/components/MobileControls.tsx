@@ -12,12 +12,14 @@ interface MobileControlsProps {
   inputRef: React.MutableRefObject<MobileInputState>;
   onRotateCameraStep: () => void;
   hideCameraButton?: boolean;
+  hideJumpButton?: boolean;
 }
 
 export function MobileControls({
   inputRef,
   onRotateCameraStep,
   hideCameraButton = false,
+  hideJumpButton = false,
 }: MobileControlsProps) {
   const baseRef = useRef<HTMLDivElement>(null);
   const activePointerId = useRef<number | null>(null);
@@ -147,37 +149,39 @@ export function MobileControls({
       )}
 
       {/* Right: Isolated High-Contrast JUMP Button (68px portrait / 72px landscape, z-60, Bottom Safe Zone >= 112px) */}
-      <button
-        type="button"
-        onPointerDown={(e) => {
-          e.stopPropagation();
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-          inputRef.current.jumpPressed = true;
-          setJumpActive(true);
-        }}
-        onPointerUp={(e) => {
-          e.stopPropagation();
-          inputRef.current.jumpPressed = false;
-          setJumpActive(false);
-        }}
-        onPointerCancel={() => {
-          inputRef.current.jumpPressed = false;
-          setJumpActive(false);
-        }}
-        style={{
-          bottom: 'calc(112px + env(safe-area-inset-bottom))',
-          right: '20px',
-        }}
-        className={`pointer-events-auto touch-none-select fixed z-[60] flex flex-col items-center justify-center rounded-full border-4 border-emerald-200/90 text-white shadow-2xl transition-transform ${
-          isPortrait ? 'h-[68px] w-[68px]' : 'h-[72px] w-[72px]'
-        } ${jumpActive ? 'scale-90 bg-emerald-600' : 'bg-emerald-500 hover:bg-emerald-400'}`}
-        aria-label="Pular"
-      >
-        <ArrowUp className="h-6 w-6 stroke-[3]" />
-        <span className="font-display text-[11px] font-black tracking-wide leading-none mt-0.5">
-          PULAR
-        </span>
-      </button>
+      {!hideJumpButton && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            inputRef.current.jumpPressed = true;
+            setJumpActive(true);
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            inputRef.current.jumpPressed = false;
+            setJumpActive(false);
+          }}
+          onPointerCancel={() => {
+            inputRef.current.jumpPressed = false;
+            setJumpActive(false);
+          }}
+          style={{
+            bottom: 'calc(112px + env(safe-area-inset-bottom))',
+            right: '20px',
+          }}
+          className={`pointer-events-auto touch-none-select fixed z-[60] flex flex-col items-center justify-center rounded-full border-4 border-emerald-200/90 text-white shadow-2xl transition-transform ${
+            isPortrait ? 'h-[68px] w-[68px]' : 'h-[72px] w-[72px]'
+          } ${jumpActive ? 'scale-90 bg-emerald-600' : 'bg-emerald-500 hover:bg-emerald-400'}`}
+          aria-label="Pular"
+        >
+          <ArrowUp className="h-6 w-6 stroke-[3]" />
+          <span className="font-display text-[11px] font-black tracking-wide leading-none mt-0.5">
+            PULAR
+          </span>
+        </button>
+      )}
     </>
   );
 }

@@ -31,7 +31,30 @@ export type HatId =
   | 'speed_trail'
   | 'star_orbit'
   | 'shadow_aura'
-  | 'champion_aura';
+  | 'champion_aura'
+  // Novos Chapéus, Capacetes & Óculos
+  | 'hat_capacete_grau'
+  | 'hat_marujada'
+  | 'hat_astronauta'
+  | 'hat_ninja'
+  | 'hat_pirata'
+  | 'hat_juliete'
+  | 'hat_fone_gamer'
+  | 'hat_palha'
+  | 'hat_coroa_diamante'
+  // Novos Acessórios de Costas
+  | 'back_jetpack'
+  | 'back_asas_guara'
+  | 'back_capa_heroi'
+  | 'back_katana'
+  | 'back_prancha_ajuruteua'
+  | 'back_tanque_nitro'
+  | 'back_mochila_escolar'
+  // Novas Auras 3D
+  | 'aura_raios'
+  | 'aura_fogo_azul'
+  | 'aura_galaxia'
+  | 'aura_mangue';
 
 export type JerseyId =
   | 'remo'
@@ -52,7 +75,20 @@ export type JerseyId =
   | 'bahia'
   | 'fortaleza'
   | 'athletico_pr'
-  | 'bragantino';
+  | 'bragantino'
+  // Novas Roupas & Fantasias 3D (mesma coluna equipped_jersey no Supabase)
+  | 'fantasia_marujo'
+  | 'fantasia_pescador'
+  | 'fantasia_guara'
+  | 'fantasia_astronauta'
+  | 'fantasia_ninja'
+  | 'fantasia_piloto_grau'
+  | 'fantasia_cavaleiro'
+  | 'fantasia_pirata'
+  | 'fantasia_heroi'
+  | 'fantasia_cyber'
+  | 'fantasia_skatista'
+  | 'fantasia_medico';
 
 export type TowerDifficulty = 'bronze' | 'silver' | 'gold';
 
@@ -62,7 +98,12 @@ export type GameModeType =
   | 'turbo_race'
   | 'vehicle_rally'
   | 'penalty'
-  | 'caete_boat';
+  | 'caete_boat'
+  | 'rising_tide'
+  | 'math_runner'
+  | 'prop_hunt'
+  | 'treasure_hunt'
+  | 'battle_royale';
 
 export type MultiplayerGameType = 'kart' | 'duel';
 
@@ -75,7 +116,10 @@ export interface MultiplayerPlayerInfo {
   avatarColor: string;
   equippedHat: string | null;
   equippedJersey: string | null;
+  equippedBack?: string | null;
+  equippedAura?: string | null;
   equippedTitle?: string | null;
+  isBot?: boolean;
   ready: boolean;
   joinedAt: number;
 }
@@ -159,12 +203,14 @@ export interface MathQuestion {
   explanation: string;
 }
 
-export type ShopCategory = 'head' | 'back' | 'aura' | 'jersey' | 'color';
+export type ShopCategory = 'hat' | 'back' | 'aura' | 'jersey' | 'color';
 
 export interface ShopItem {
   id: string;
   name: string;
   category: ShopCategory;
+  subCategory?: 'team' | 'costume';
+  isNew?: boolean;
   price: number;
   rarity?: ItemRarity;
   description: string;

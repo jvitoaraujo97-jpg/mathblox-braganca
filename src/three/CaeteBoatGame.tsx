@@ -513,7 +513,7 @@ export function CaeteBoatGame({
     }
     const bannerTex = createArchBannerTexture(
       'CHEGADA · ORLA DE BRAGANÇA',
-      'Regata do Rio Caeté · Mirante de São Benedito'
+      'Regata do Rio Caeté · Trapiche do Caeté'
     );
     const bannerMesh = new THREE.Mesh(
       new THREE.BoxGeometry(22.5, 3.4, 0.6),
@@ -659,7 +659,9 @@ export function CaeteBoatGame({
     const avatarRig = createAvatarRig(
       studentRef.current.avatarColor,
       studentRef.current.equippedHat,
-      studentRef.current.equippedJersey
+      studentRef.current.equippedJersey,
+      studentRef.current.equippedBack ?? null,
+      studentRef.current.equippedAura ?? null
     );
     avatarRig.root.position.set(0, 0.58, 0.35);
     avatarRig.root.rotation.y = Math.PI; // Facing -Z (forward down the river)
@@ -1359,7 +1361,7 @@ export function CaeteBoatGame({
               <Anchor className="h-9 w-9 text-teal-300" />
             </div>
             <p className="mt-3 text-xs font-extrabold uppercase tracking-wider text-teal-300">
-              Orla de Bragança · Mirante de São Benedito
+              Orla de Bragança · Trapiche do Caeté
             </p>
             <h2 className="mt-1 font-display text-2xl sm:text-3xl font-black text-white">
               Chegada da Regata no Rio Caeté!

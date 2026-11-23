@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Check, Coins, Eye, RotateCw, Shield, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Check, Coins, Eye, RotateCw, Search, Shield, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { soundEngine } from '../audio/soundEngine';
 import { SHOP_ITEMS } from '../data/shopItems';
-import { animateAvatarRig, AvatarRig, createAvatarRig, updateAvatarHat } from '../game/avatarBuilder';
+import {
+  animateAvatarRig,
+  AvatarRig,
+  createAvatarRig,
+  updateAvatarAura,
+  updateAvatarBack,
+  updateAvatarHat,
+} from '../game/avatarBuilder';
 import { getCosmeticThumbnailDataUrl, normalizeCosmeticId } from '../three/cosmeticBuilder';
 import { getJerseyConfig, normalizeJerseyId } from '../three/jerseyBuilder';
 import { MovementStyle, ShopCategory, ShopItem, StudentProfile } from '../types/game';
@@ -31,10 +39,24 @@ const isSoftwareGl = (() => {
   return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
 })();
 
-type FilterTab = 'all' | ShopCategory;
+type FilterTab = 'costume' | 'team' | 'hat' | 'back' | 'aura' | 'all';
+
+function findShopItemName(
+  slot: 'jersey' | 'hat' | 'back' | 'aura',
+  id: string | null | undefined
+): string | null {
+  if (!id) return null;
+  const norm = slot === 'jersey' ? normalizeJerseyId(id) : normalizeCosmeticId(id);
+  const found = SHOP_ITEMS.find((item) => {
+    if (slot === 'jersey') return item.category === 'jersey' && item.jerseyId === norm;
+    return item.category === slot && item.hatId === norm;
+  });
+  return found ? found.name : null;
+}
 
 export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
-  const [categoryFilter, setCategoryFilter] = useState<FilterTab>('jersey');
+  const [categoryFilter, setCategoryFilter] = useState<FilterTab>('costume');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedItemId, setSelectedItemId] = useState<string>(SHOP_ITEMS[0].id);
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({});
   const [previewWalking, setPreviewWalking] = useState<boolean>(true);
@@ -60,16 +82,9 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
   );
 
   const isAccessoryCategory = (cat: ShopCategory) =>
-    cat === 'head' || cat === 'back' || cat === 'aura';
+    cat === 'hat' || cat === 'back' || cat === 'aura';
 
-  // Determine what the 3D stage is currently previewing ("Testar Antes de Comprar")
-  const previewHat = useMemo(() => {
-    if (selectedItem && isAccessoryCategory(selectedItem.category)) {
-      return selectedItem.hatId || null;
-    }
-    return normalizeCosmeticId(student.equippedHat);
-  }, [selectedItem, student.equippedHat]);
-
+  // 4 independent preview slots: clicking an item previews ONLY its own slot while keeping the other 3 equipped!
   const previewJersey = useMemo(() => {
     if (selectedItem?.category === 'jersey') {
       return selectedItem.jerseyId || null;
@@ -77,12 +92,37 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
     return normalizeJerseyId(student.equippedJersey);
   }, [selectedItem, student.equippedJersey]);
 
+  const previewHat = useMemo(() => {
+    if (selectedItem?.category === 'hat') {
+      return selectedItem.hatId || null;
+    }
+    return normalizeCosmeticId(student.equippedHat);
+  }, [selectedItem, student.equippedHat]);
+
+  const previewBack = useMemo(() => {
+    if (selectedItem?.category === 'back') {
+      return selectedItem.hatId || null;
+    }
+    return normalizeCosmeticId(student.equippedBack);
+  }, [selectedItem, student.equippedBack]);
+
+  const previewAura = useMemo(() => {
+    if (selectedItem?.category === 'aura') {
+      return selectedItem.hatId || null;
+    }
+    return normalizeCosmeticId(student.equippedAura);
+  }, [selectedItem, student.equippedAura]);
+
   const previewColor = useMemo(() => {
     if (selectedItem?.category === 'color' && selectedItem.colorHex) {
       return selectedItem.colorHex;
     }
     return student.avatarColor;
   }, [selectedItem, student.avatarColor]);
+
+  // Keep latest preview slots in a ref so rebuilding torso never drops any accessory slot
+  const latestPreviewSlotsRef = useRef({ previewHat, previewBack, previewAura });
+  latestPreviewSlotsRef.current = { previewHat, previewBack, previewAura };
 
   // Generate 3D snapshots for all accessory items on mount
   useEffect(() => {
@@ -160,7 +200,13 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
     pedestalGroup.add(baseCylinder, glowRing);
     scene.add(pedestalGroup);
 
-    const rig = createAvatarRig(previewColor, previewHat, previewJersey);
+    const rig = createAvatarRig(
+      previewColor,
+      previewHat,
+      previewJersey,
+      previewBack,
+      previewAura
+    );
     rigRef.current = rig;
     scene.add(rig.root);
 
@@ -265,34 +311,81 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
     };
   }, []);
 
-  // Update avatar outfit color or Brasileirão jersey live when previewColor / previewJersey changes
+  // Update avatar outfit color or jersey/costume live without losing hat, back, or aura!
   useEffect(() => {
     const scene = sceneRef.current;
     const prevRig = rigRef.current;
     if (!scene || !prevRig) return;
 
     const currentRotY = prevRig.root.rotation.y;
+    const { previewHat: hat, previewBack: back, previewAura: aura } = latestPreviewSlotsRef.current;
     scene.remove(prevRig.root);
-    const nextRig = createAvatarRig(previewColor, previewHat, previewJersey);
+    const nextRig = createAvatarRig(previewColor, hat, previewJersey, back, aura);
     nextRig.root.rotation.y = currentRotY;
     scene.add(nextRig.root);
     rigRef.current = nextRig;
   }, [previewColor, previewJersey]);
 
-  // Update 3D accessory live when previewHat changes ("Testar Antes de Comprar")
+  // Update each of the 3 accessory slots independently on the live 3D avatar!
   useEffect(() => {
     if (rigRef.current) {
       updateAvatarHat(rigRef.current, previewHat);
     }
   }, [previewHat]);
 
+  useEffect(() => {
+    if (rigRef.current) {
+      updateAvatarBack(rigRef.current, previewBack);
+    }
+  }, [previewBack]);
+
+  useEffect(() => {
+    if (rigRef.current) {
+      updateAvatarAura(rigRef.current, previewAura);
+    }
+  }, [previewAura]);
+
   const filteredItems = useMemo(() => {
-    if (categoryFilter === 'all') return SHOP_ITEMS;
-    return SHOP_ITEMS.filter((i) => i.category === categoryFilter);
-  }, [categoryFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return SHOP_ITEMS.filter((item) => {
+      const matchesTab =
+        categoryFilter === 'all'
+          ? true
+          : categoryFilter === 'costume'
+            ? item.category === 'jersey' && item.subCategory === 'costume'
+            : categoryFilter === 'team'
+              ? item.category === 'jersey' && item.subCategory !== 'costume'
+              : item.category === categoryFilter;
+      if (!matchesTab) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q) ||
+        (item.rarity || '').toLowerCase().includes(q)
+      );
+    });
+  }, [categoryFilter, searchQuery]);
+
+  const tabCounts = useMemo(() => {
+    let costume = 0;
+    let team = 0;
+    let hat = 0;
+    let back = 0;
+    let aura = 0;
+    for (const i of SHOP_ITEMS) {
+      if (i.category === 'jersey' && i.subCategory === 'costume') costume++;
+      else if (i.category === 'jersey') team++;
+      else if (i.category === 'hat') hat++;
+      else if (i.category === 'back') back++;
+      else if (i.category === 'aura') aura++;
+    }
+    return { costume, team, hat, back, aura, all: SHOP_ITEMS.length };
+  }, []);
 
   const isOwned = (item: ShopItem) => {
-    const normUnlocked = student.unlockedItems.map((u) => normalizeCosmeticId(u) || normalizeJerseyId(u) || u);
+    const normUnlocked = student.unlockedItems.map(
+      (u) => normalizeCosmeticId(u) || normalizeJerseyId(u) || u
+    );
     return (
       normUnlocked.includes(item.id) ||
       (item.hatId ? normUnlocked.includes(item.hatId) : false) ||
@@ -304,10 +397,38 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
     if (item.category === 'jersey') {
       return normalizeJerseyId(student.equippedJersey) === item.jerseyId;
     }
-    if (isAccessoryCategory(item.category)) {
+    if (item.category === 'hat') {
       return normalizeCosmeticId(student.equippedHat) === item.hatId;
     }
-    return !student.equippedJersey && student.avatarColor.toLowerCase() === (item.colorHex || '').toLowerCase();
+    if (item.category === 'back') {
+      return normalizeCosmeticId(student.equippedBack) === item.hatId;
+    }
+    if (item.category === 'aura') {
+      return normalizeCosmeticId(student.equippedAura) === item.hatId;
+    }
+    return (
+      !student.equippedJersey &&
+      student.avatarColor.toLowerCase() === (item.colorHex || '').toLowerCase()
+    );
+  };
+
+  const buildSlotPatch = (item: ShopItem, equipValue: boolean): Partial<StudentProfile> => {
+    if (item.category === 'jersey') {
+      return { equippedJersey: equipValue ? item.jerseyId || null : null };
+    }
+    if (item.category === 'hat') {
+      return { equippedHat: equipValue ? item.hatId || null : null };
+    }
+    if (item.category === 'back') {
+      return { equippedBack: equipValue ? item.hatId || null : null };
+    }
+    if (item.category === 'aura') {
+      return { equippedAura: equipValue ? item.hatId || null : null };
+    }
+    if (item.category === 'color' && item.colorHex) {
+      return { equippedJersey: null, avatarColor: item.colorHex };
+    }
+    return {};
   };
 
   const handleAction = (item: ShopItem) => {
@@ -324,44 +445,67 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
           ...(item.jerseyId ? [item.jerseyId] : []),
         ])
       );
+      // Atualiza EXCLUSIVAMENTE o slot deste item, preservando os outros 3 slots intactos!
       const updated: StudentProfile = {
         ...student,
         coins: student.coins - item.price,
         unlockedItems: nextUnlocked,
-        equippedJersey:
-          item.category === 'jersey'
-            ? item.jerseyId || null
-            : item.category === 'color'
-              ? null
-              : student.equippedJersey,
-        equippedHat: isAccessoryCategory(item.category)
-          ? item.hatId || null
-          : student.equippedHat,
-        avatarColor:
-          item.category === 'color' && item.colorHex ? item.colorHex : student.avatarColor,
+        ...buildSlotPatch(item, true),
       };
+      soundEngine.playCorrect();
       onUpdateStudent(updated);
       return;
     }
 
-    if (item.category === 'jersey') {
-      onUpdateStudent({
-        ...student,
-        equippedJersey: equipped ? null : item.jerseyId || null,
-      });
-    } else if (isAccessoryCategory(item.category)) {
-      onUpdateStudent({
-        ...student,
-        equippedHat: equipped ? null : item.hatId || null,
-      });
-    } else if (item.category === 'color' && item.colorHex) {
-      onUpdateStudent({
-        ...student,
-        equippedJersey: null,
-        avatarColor: item.colorHex,
-      });
-    }
+    soundEngine.playClick();
+    // Alterna (equipar / desequipar) SOMENTE o slot deste item sem afetar os outros 3 slots!
+    onUpdateStudent({
+      ...student,
+      ...buildSlotPatch(item, !equipped),
+    });
   };
+
+  const handleUnequipSlot = (slot: 'jersey' | 'hat' | 'back' | 'aura') => {
+    soundEngine.playClick();
+    if (slot === 'jersey') onUpdateStudent({ ...student, equippedJersey: null });
+    else if (slot === 'hat') onUpdateStudent({ ...student, equippedHat: null });
+    else if (slot === 'back') onUpdateStudent({ ...student, equippedBack: null });
+    else if (slot === 'aura') onUpdateStudent({ ...student, equippedAura: null });
+  };
+
+  const activeSlotsSummary = useMemo(
+    () => [
+      {
+        slot: 'jersey' as const,
+        icon: '👕',
+        label: 'Roupa',
+        value: findShopItemName('jersey', student.equippedJersey),
+        isEquipped: Boolean(student.equippedJersey),
+      },
+      {
+        slot: 'hat' as const,
+        icon: '🪖',
+        label: 'Cabeça',
+        value: findShopItemName('hat', student.equippedHat),
+        isEquipped: Boolean(student.equippedHat),
+      },
+      {
+        slot: 'back' as const,
+        icon: '🎒',
+        label: 'Costas',
+        value: findShopItemName('back', student.equippedBack),
+        isEquipped: Boolean(student.equippedBack),
+      },
+      {
+        slot: 'aura' as const,
+        icon: '✨',
+        label: 'Aura',
+        value: findShopItemName('aura', student.equippedAura),
+        isEquipped: Boolean(student.equippedAura),
+      },
+    ],
+    [student.equippedJersey, student.equippedHat, student.equippedBack, student.equippedAura]
+  );
 
   const selectedOwned = isOwned(selectedItem);
   const selectedEquipped = isEquipped(selectedItem);
@@ -374,7 +518,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-xs font-semibold text-emerald-400">
-              Vestiário & Palco 3D · Giro 360°
+              Vestiário 4 Slots · Giro 360°
             </p>
             <h2 className="font-display text-xl font-extrabold text-white">
               {selectedItem.name}
@@ -396,34 +540,70 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
           <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-1.5 rounded-lg bg-slate-950/90 px-2.5 py-1 text-[11px] font-medium text-slate-300 border border-white/10">
             <Eye className="h-3.5 w-3.5 text-emerald-400" />
             <span>
-              {selectedEquipped ? 'Equipado no seu Avatar' : 'Testando no Avatar 3D'}
+              {selectedEquipped ? 'Equipado no seu Avatar' : 'Provando junto com seus outros itens'}
             </span>
           </div>
 
           <div className="pointer-events-none absolute bottom-3 right-3 flex items-center gap-1 rounded-lg bg-slate-950/90 px-2.5 py-1 text-[11px] text-slate-400 border border-white/10">
             <RotateCw className="h-3 w-3 text-sky-400" />
-            <span>Arraste para ver a camisa 10 nas costas</span>
+            <span>Arraste para girar o avatar em 360°</span>
           </div>
         </div>
 
-        {/* Economy Info Pill (No real money, performance only) */}
-        <div className="mt-3 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-[11px] text-slate-400">
-          Conquiste <strong className="text-amber-400">+10 a +35 BloxCoins</strong> por questão correta e{' '}
-          <strong className="text-emerald-400">+50 BloxCoins</strong> de bônus ao vencer qualquer partida!
+        {/* Mini-Barra de 4 Slots Equipados Simultaneamente (Roupa, Cabeça, Costas, Aura) */}
+        <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950/90 p-2.5">
+          <p className="mb-2 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
+            Slots Equipados Agora (4 Simultâneos)
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {activeSlotsSummary.map((slotInfo) => (
+              <div
+                key={slotInfo.slot}
+                className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 transition-colors ${
+                  slotInfo.isEquipped
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-white'
+                    : 'border-slate-800 bg-slate-900/60 text-slate-500'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1 text-[10px] font-bold">
+                    <span>{slotInfo.icon}</span>
+                    <span className={slotInfo.isEquipped ? 'text-emerald-300' : 'text-slate-400'}>
+                      {slotInfo.label}
+                    </span>
+                  </div>
+                  <p className="truncate text-[11px] font-semibold">
+                    {slotInfo.value || 'Vazio'}
+                  </p>
+                </div>
+                {slotInfo.isEquipped && (
+                  <button
+                    type="button"
+                    onClick={() => handleUnequipSlot(slotInfo.slot)}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-900/90 text-rose-400 hover:bg-rose-500 hover:text-white transition-colors"
+                    title={`Remover ${slotInfo.label}`}
+                    aria-label={`Remover ${slotInfo.label}`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* Selected Item Description & Primary Action Button */}
         <div className="mt-3">
           <p className="text-xs leading-relaxed text-slate-300">{selectedItem.description}</p>
 
-          <div className="mt-4 flex flex-col gap-2">
+          <div className="mt-3 flex flex-col gap-2">
             <button
               type="button"
               disabled={!selectedOwned && !selectedCanAfford}
               onClick={() => handleAction(selectedItem)}
               className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-3 font-display text-sm font-extrabold transition-all active:scale-[0.98] ${
                 selectedEquipped
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
+                  ? 'bg-rose-500/20 text-rose-200 border border-rose-500/50 hover:bg-rose-500/30'
                   : selectedOwned
                     ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
                     : selectedCanAfford
@@ -433,13 +613,13 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
             >
               {selectedEquipped ? (
                 <>
-                  <Check className="h-4 w-4" />
-                  <span>Equipado ✓ (Clique para Remover)</span>
+                  <X className="h-4 w-4" />
+                  <span>Desequipar Este Item</span>
                 </>
               ) : selectedOwned ? (
                 <>
                   <Sparkles className="h-4 w-4" />
-                  <span>Vestir / Equipar Agora</span>
+                  <span>Equipar Neste Slot Agora</span>
                 </>
               ) : selectedCanAfford ? (
                 <>
@@ -452,30 +632,6 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                 </span>
               )}
             </button>
-
-            <div className="flex flex-wrap gap-2">
-              {student.equippedJersey && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateStudent({ ...student, equippedJersey: null })}
-                  className="flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <X className="h-3.5 w-3.5 text-rose-400" />
-                  <span>Tirar Camisa de Time</span>
-                </button>
-              )}
-
-              {student.equippedHat && (
-                <button
-                  type="button"
-                  onClick={() => onUpdateStudent({ ...student, equippedHat: null })}
-                  className="flex flex-1 min-h-[38px] items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-                >
-                  <X className="h-3.5 w-3.5 text-rose-400" />
-                  <span>Tirar Acessório 3D</span>
-                </button>
-              )}
-            </div>
           </div>
 
           {/* Seletor de Estilo de Movimentação 3D */}
@@ -500,6 +656,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                     key={style.id}
                     type="button"
                     onClick={() => {
+                      soundEngine.playClick();
                       setPreviewWalking(true);
                       onUpdateStudent({ ...student, movementStyle: style.id });
                     }}
@@ -523,31 +680,58 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
         </div>
       </section>
 
-      {/* Right: Vitrine de Camisas do Brasileirão & Itens 3D */}
+      {/* Right: Mega Vestiário 3D — Fantasias, Times & Acessórios */}
       <section className="lg:col-span-7">
         <div className="flex flex-col gap-3">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white">
-              Vestiário 3D — 19 Camisas de Times (Pará & Brasileirão) + Acessórios R6
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Clique em qualquer uniforme (Remo, Paysandu, Bragantino-PA e Série A) ou acessório 3D para provar no avatar
-            </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white">
+                Mega Loja 3D — {tabCounts.all} Itens Exclusivos
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Combine Fantasia/Time + Capacete + Capa/Asas + Aura 3D ao mesmo tempo!
+              </p>
+            </div>
+            {/* Search Box */}
+            <div className="relative w-full sm:w-56">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar item..."
+                className="w-full rounded-xl border border-slate-800 bg-slate-900 py-2 pl-8 pr-8 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  aria-label="Limpar busca"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Category Filter Bar */}
           <div className="flex items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900 p-1.5">
             {[
-              { id: 'jersey', label: '⚽ Times (19)' },
-              { id: 'all', label: 'Todos (39)' },
-              { id: 'head', label: 'Cabeça (10)' },
-              { id: 'back', label: 'Costas (5)' },
-              { id: 'aura', label: 'Auras 3D (5)' },
+              { id: 'costume', label: `🎭 Fantasias (${tabCounts.costume})` },
+              { id: 'team', label: `⚽ Times (${tabCounts.team})` },
+              { id: 'hat', label: `🪖 Cabeça (${tabCounts.hat})` },
+              { id: 'back', label: `🎒 Costas (${tabCounts.back})` },
+              { id: 'aura', label: `✨ Auras 3D (${tabCounts.aura})` },
+              { id: 'all', label: `Todos (${tabCounts.all})` },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setCategoryFilter(tab.id as FilterTab)}
+                onClick={() => {
+                  soundEngine.playClick();
+                  setCategoryFilter(tab.id as FilterTab);
+                }}
                 className={`min-h-[38px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                   categoryFilter === tab.id
                     ? 'bg-emerald-500 text-slate-950'
@@ -568,11 +752,15 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
             const canAfford = student.coins >= item.price;
             const thumbUrl = thumbnails[item.id];
             const jerseyCfg = item.jerseyId ? getJerseyConfig(item.jerseyId) : null;
+            const isCostume = item.subCategory === 'costume';
 
             return (
               <div
                 key={item.id}
-                onClick={() => setSelectedItemId(item.id)}
+                onClick={() => {
+                  soundEngine.playClick();
+                  setSelectedItemId(item.id);
+                }}
                 className={`group cursor-pointer flex flex-col justify-between rounded-2xl border p-4 transition-all ${
                   isSelected
                     ? 'border-emerald-400 bg-slate-900 ring-2 ring-emerald-500/25'
@@ -586,12 +774,11 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                   <div className="relative flex h-32 w-full items-center justify-center overflow-hidden rounded-xl border border-slate-800/80 bg-gradient-to-b from-slate-800/40 to-slate-950">
                     {jerseyCfg ? (
                       <div className="flex items-center gap-3">
-                        {/* Stylized 3D Kit Card Preview */}
+                        {/* Stylized 3D Kit / Costume Card Preview */}
                         <div
                           className="relative flex h-20 w-18 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white/25 shadow-lg transition-transform duration-200 group-hover:scale-105"
                           style={{ backgroundColor: jerseyCfg.primary }}
                         >
-                          {/* Stripe / Sash accent */}
                           <div
                             className="absolute inset-x-0 top-1/2 h-4 -translate-y-1/2 opacity-90"
                             style={{ backgroundColor: jerseyCfg.secondary }}
@@ -610,10 +797,10 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                             {jerseyCfg.shortTag}
                           </div>
                           <span
-                            className="relative z-10 mt-1 font-mono text-xs font-black"
+                            className="relative z-10 mt-1 font-mono text-[10px] font-black tracking-wide"
                             style={{ color: jerseyCfg.numberColor }}
                           >
-                            #10
+                            {isCostume ? 'TRAJE' : '#10'}
                           </span>
                         </div>
                       </div>
@@ -640,21 +827,28 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                       {owned ? 'No Vestiário' : `${item.price} Coins`}
                     </span>
 
-                    {item.rarity && (
-                      <span
-                        className={`absolute top-2 left-2 rounded-md px-2 py-0.5 text-[10px] font-extrabold border ${
-                          item.rarity === 'Lendário'
-                            ? 'border-amber-400/50 bg-amber-950/90 text-amber-300'
-                            : item.rarity === 'Épico'
-                              ? 'border-purple-400/50 bg-purple-950/90 text-purple-300'
-                              : item.rarity === 'Raro'
-                                ? 'border-sky-400/50 bg-sky-950/90 text-sky-300'
-                                : 'border-slate-700 bg-slate-900/90 text-slate-300'
-                        }`}
-                      >
-                        {item.rarity}
-                      </span>
-                    )}
+                    <div className="absolute top-2 left-2 flex flex-col items-start gap-1">
+                      {item.rarity && (
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold border ${
+                            item.rarity === 'Lendário'
+                              ? 'border-amber-400/50 bg-amber-950/90 text-amber-300'
+                              : item.rarity === 'Épico'
+                                ? 'border-purple-400/50 bg-purple-950/90 text-purple-300'
+                                : item.rarity === 'Raro'
+                                  ? 'border-sky-400/50 bg-sky-950/90 text-sky-300'
+                                  : 'border-slate-700 bg-slate-900/90 text-slate-300'
+                          }`}
+                        >
+                          {item.rarity}
+                        </span>
+                      )}
+                      {item.isNew && (
+                        <span className="rounded-md border border-emerald-400/50 bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-300">
+                          NOVO ✨
+                        </span>
+                      )}
+                    </div>
 
                     {isSelected && (
                       <span className="absolute bottom-2 left-2 flex items-center gap-1 text-[10px] font-bold text-emerald-300 bg-emerald-950/90 px-2 py-0.5 rounded-md border border-emerald-500/30">
@@ -682,7 +876,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                   disabled={!owned && !canAfford}
                   className={`mt-4 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all ${
                     equipped
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-rose-500/20 hover:text-rose-200 hover:border-rose-400/40'
                       : owned
                         ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
                         : canAfford
@@ -693,10 +887,10 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
                   {equipped ? (
                     <>
                       <Check className="h-3.5 w-3.5" />
-                      <span>Vestindo ✓</span>
+                      <span>Equipado ✓ (Tirar)</span>
                     </>
                   ) : owned ? (
-                    <span>Vestir Agora</span>
+                    <span>Equipar Agora</span>
                   ) : (
                     <span>Trocar por {item.price} BloxCoins</span>
                   )}

@@ -15,15 +15,16 @@ import {
 import { soundEngine } from '../audio/soundEngine';
 import { AVATAR_COLOR_PALETTE } from '../data/shopItems';
 import { ORDERED_GRADES } from '../data/worlds';
-import { fetchStudentByIdFromCloud } from '../services/storageService';
 import { GradeLevel, StudentProfile } from '../types/game';
 
 interface AuthPortalProps {
   students: StudentProfile[];
   storageMode: 'supabase' | 'local';
-  lastStudentId: string | null;
   onRefreshStudents: () => Promise<void>;
-  onLoginStudent: (student: StudentProfile) => Promise<void>;
+  onLoginStudent: (
+    studentId: string,
+    enteredPin: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onRegisterStudent: (input: {
     name: string;
     school: string;
@@ -47,7 +48,6 @@ const SCHOOL_SUGGESTIONS = [
 export function AuthPortal({
   students,
   storageMode,
-  lastStudentId,
   onRefreshStudents,
   onLoginStudent,
   onRegisterStudent,
@@ -96,22 +96,19 @@ export function AuthPortal({
     });
   };
 
-  // Sub-tab 1: Login existing student
+  // Sub-tab 1: Login existing student (NEVER pre-selects any student or pre-fills any PIN)
   const [gradeFilter, setGradeFilter] = useState<'Todos' | GradeLevel>('Todos');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(
-    lastStudentId || students[0]?.id || 'stu-01'
-  );
-  const [loginPin, setLoginPin] = useState('1234');
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [loginPin, setLoginPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [submittingLogin, setSubmittingLogin] = useState(false);
-  const [continuingSession, setContinuingSession] = useState(false);
 
   // Sub-tab 2: Open Registration (Novo Aluno)
   const [regName, setRegName] = useState('');
   const [regSchool, setRegSchool] = useState('');
   const [regGrade, setRegGrade] = useState<GradeLevel>('6º Ano');
-  const [regPin, setRegPin] = useState('1234');
+  const [regPin, setRegPin] = useState('');
   const [regColor, setRegColor] = useState<string>(AVATAR_COLOR_PALETTE[0].hex);
   const [regError, setRegError] = useState('');
   const [submittingReg, setSubmittingReg] = useState(false);
@@ -120,11 +117,6 @@ export function AuthPortal({
   const [showTeacherModal, setShowTeacherModal] = useState(false);
   const [teacherPin, setTeacherPin] = useState('');
   const [teacherError, setTeacherError] = useState('');
-
-  const lastSessionStudent = useMemo(
-    () => (lastStudentId ? students.find((s) => s.id === lastStudentId) || null : null),
-    [students, lastStudentId]
-  );
 
   const filteredStudents = useMemo(() => {
     return students.filter((s) => {
@@ -139,41 +131,27 @@ export function AuthPortal({
     });
   }, [students, gradeFilter, searchQuery]);
 
+  // Only resolves when the user explicitly clicked a student card (never auto-selects index 0 or latest updated_at)
   const selectedStudent = useMemo(
-    () =>
-      students.find((s) => s.id === selectedStudentId) ||
-      filteredStudents[0] ||
-      students[0] ||
-      null,
-    [students, selectedStudentId, filteredStudents]
+    () => (selectedStudentId ? students.find((s) => s.id === selectedStudentId) || null : null),
+    [students, selectedStudentId]
   );
-
-  const handleQuickContinue = async () => {
-    if (!lastSessionStudent || continuingSession) return;
-    setContinuingSession(true);
-    setLoginError('');
-    try {
-      await onLoginStudent(lastSessionStudent);
-    } catch {
-      setLoginError('Não foi possível revalidar sua sessão na nuvem. Tente entrar novamente.');
-    } finally {
-      setContinuingSession(false);
-    }
-  };
 
   const handleStudentLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudent || submittingLogin) return;
+    const cleanPin = loginPin.replace(/\D/g, '').slice(0, 4);
+    if (cleanPin.length !== 4) {
+      setLoginError('PIN incorreto');
+      return;
+    }
     setSubmittingLogin(true);
     setLoginError('');
     try {
-      // Always fetch latest cloud row before verifying PIN so progress & PIN are 100% current
-      const freshCloud = await fetchStudentByIdFromCloud(selectedStudent.id);
-      const targetStudent = freshCloud || selectedStudent;
-      if (loginPin.trim() === targetStudent.pin) {
-        await onLoginStudent(targetStudent);
-      } else {
-        setLoginError('PIN incorreto para este aluno. O PIN inicial padrão é 1234.');
+      const result = await onLoginStudent(selectedStudent.id, cleanPin);
+      if (!result.ok) {
+        setLoginError(result.error || 'PIN incorreto');
+        setLoginPin('');
       }
     } catch {
       setLoginError('Erro ao conectar à nuvem. Verifique sua internet e tente novamente.');
@@ -339,44 +317,6 @@ export function AuthPortal({
           </p>
         </div>
 
-        {/* Quick Continue Session Card (Revalidates latest cloud progress) */}
-        {lastSessionStudent && (
-          <div className="mx-auto mt-5 flex max-w-xl flex-col gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-950/35 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-3 min-w-0">
-              <div
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display text-lg font-extrabold text-white"
-                style={{ backgroundColor: lastSessionStudent.avatarColor }}
-              >
-                {lastSessionStudent.name.charAt(0).toUpperCase()}
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-emerald-300">
-                  Sessão anterior encontrada na nuvem
-                </p>
-                <p className="truncate font-display text-sm font-extrabold text-white">
-                  {lastSessionStudent.name}{' '}
-                  <span className="font-normal text-slate-300">
-                    · {lastSessionStudent.grade} · {lastSessionStudent.xp} XP
-                  </span>
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={continuingSession}
-              onClick={handleQuickContinue}
-              className="flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 font-display text-xs font-extrabold text-slate-950 hover:bg-emerald-400 active:scale-[0.98] transition-all disabled:opacity-60 whitespace-nowrap"
-            >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>
-                {continuingSession
-                  ? 'Carregando da nuvem...'
-                  : `Continuar como ${lastSessionStudent.name}`}
-              </span>
-            </button>
-          </div>
-        )}
-
         {/* Two Responsive Sub-Tabs for Student Mode */}
         <div className="mx-auto mt-5 flex max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-1">
           <button
@@ -433,6 +373,8 @@ export function AuthPortal({
                   <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
+                    name="busca_nome_aluno"
+                    autoComplete="off"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Buscar nome ou colégio..."
@@ -469,6 +411,7 @@ export function AuthPortal({
                       type="button"
                       onClick={() => {
                         setSelectedStudentId(stu.id);
+                        setLoginPin('');
                         setLoginError('');
                       }}
                       className={`flex items-center justify-between gap-3 rounded-2xl border p-3 text-left transition-all ${
@@ -505,10 +448,11 @@ export function AuthPortal({
 
             {/* PIN Entry & JOGAR AGORA */}
             <section className="lg:col-span-5 rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
-              {selectedStudent ? (
-                <form onSubmit={handleStudentLogin}>
-                  <p className="text-xs font-semibold text-sky-400">2. Confirme seu Acesso</p>
-                  <div className="mt-3 flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-950 p-3.5">
+              <form onSubmit={handleStudentLogin} autoComplete="off">
+                <p className="text-xs font-semibold text-sky-400">2. Confirme seu Acesso com PIN</p>
+
+                {selectedStudent ? (
+                  <div className="mt-3 flex items-center gap-3 rounded-2xl border border-sky-500/40 bg-slate-950 p-3.5">
                     <div
                       className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl font-display text-xl font-extrabold text-white"
                       style={{ backgroundColor: selectedStudent.avatarColor }}
@@ -524,58 +468,70 @@ export function AuthPortal({
                       </p>
                     </div>
                   </div>
-
-                  <div className="mt-4">
-                    <label className="flex items-center justify-between text-xs font-semibold text-slate-300">
-                      <span className="flex items-center gap-1.5">
-                        <KeyRound className="h-3.5 w-3.5 text-sky-400" />
-                        PIN de 4 dígitos
-                      </span>
-                      <span className="font-mono text-[11px] text-slate-400">
-                        Padrão inicial: 1234
-                      </span>
-                    </label>
-                    <input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={loginPin}
-                      onChange={(e) => {
-                        setLoginError('');
-                        setLoginPin(e.target.value.replace(/\D/g, '').slice(0, 4));
-                      }}
-                      placeholder="1234"
-                      className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-center font-mono text-2xl font-bold tracking-[0.4em] text-white outline-none focus:border-sky-500"
-                    />
+                ) : (
+                  <div className="mt-3 rounded-2xl border border-dashed border-slate-700 bg-slate-950/70 p-4 text-center">
+                    <p className="text-xs font-semibold text-slate-300">
+                      Nenhum aluno selecionado
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      Busque e toque no seu nome na lista ao lado para liberar o login com PIN.
+                    </p>
                   </div>
+                )}
 
-                  {loginError && (
-                    <p className="mt-2.5 text-xs font-medium text-rose-400">{loginError}</p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={submittingLogin}
-                    className="mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-6 py-3.5 font-display text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 active:scale-[0.98] transition-all disabled:opacity-60"
+                <div className="mt-4">
+                  <label
+                    htmlFor="pin_acesso_aluno"
+                    className="flex items-center justify-between text-xs font-semibold text-slate-300"
                   >
-                    <Play className="h-5 w-5 fill-current" />
-                    <span>{submittingLogin ? 'CONECTANDO...' : 'JOGAR AGORA'}</span>
-                  </button>
+                    <span className="flex items-center gap-1.5">
+                      <KeyRound className="h-3.5 w-3.5 text-sky-400" />
+                      PIN secreto de 4 dígitos
+                    </span>
+                    <span className="text-[11px] text-slate-400">Obrigatório</span>
+                  </label>
+                  <input
+                    id="pin_acesso_aluno"
+                    name="pin_acesso_aluno"
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    autoComplete="new-password"
+                    disabled={!selectedStudent}
+                    value={loginPin}
+                    onChange={(e) => {
+                      setLoginError('');
+                      setLoginPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    }}
+                    placeholder="••••"
+                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-center font-mono text-2xl font-bold tracking-[0.4em] text-white outline-none focus:border-sky-500 disabled:opacity-50"
+                  />
+                </div>
 
-                  <p className="mt-4 text-center text-xs text-slate-400">
-                    Não encontrou seu nome na lista?{' '}
-                    <button
-                      type="button"
-                      onClick={() => setStudentTab('register')}
-                      className="font-semibold text-sky-400 hover:underline"
-                    >
-                      Criar minha conta agora
-                    </button>
-                  </p>
-                </form>
-              ) : (
-                <p className="text-sm text-slate-400">Selecione um aluno ao lado para entrar.</p>
-              )}
+                {loginError && (
+                  <p className="mt-2.5 text-xs font-semibold text-rose-400">{loginError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={!selectedStudent || loginPin.length !== 4 || submittingLogin}
+                  className="mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-6 py-3.5 font-display text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <Play className="h-5 w-5 fill-current" />
+                  <span>{submittingLogin ? 'VERIFICANDO PIN...' : 'JOGAR AGORA'}</span>
+                </button>
+
+                <p className="mt-4 text-center text-xs text-slate-400">
+                  Não encontrou seu nome na lista?{' '}
+                  <button
+                    type="button"
+                    onClick={() => setStudentTab('register')}
+                    className="font-semibold text-sky-400 hover:underline"
+                  >
+                    Criar minha conta agora
+                  </button>
+                </p>
+              </form>
             </section>
           </div>
         )}
@@ -671,13 +627,15 @@ export function AuthPortal({
                     PIN de Acesso (4 dígitos) *
                   </label>
                   <input
-                    type="text"
+                    name="pin_cadastro_aluno"
+                    type="password"
                     inputMode="numeric"
                     maxLength={4}
+                    autoComplete="new-password"
                     required
                     value={regPin}
                     onChange={(e) => setRegPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="1234"
+                    placeholder="••••"
                     className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 font-mono text-base font-bold tracking-widest text-white outline-none focus:border-emerald-500"
                   />
                 </div>
@@ -785,9 +743,11 @@ export function AuthPortal({
                 PIN Administrativo
               </label>
               <input
+                name="pin_admin_professor"
                 type="password"
                 inputMode="numeric"
                 maxLength={6}
+                autoComplete="new-password"
                 value={teacherPin}
                 onChange={(e) => {
                   setTeacherError('');

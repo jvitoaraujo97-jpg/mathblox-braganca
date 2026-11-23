@@ -27,6 +27,7 @@ import {
 import { AvatarShop3D } from './AvatarShop3D';
 import { AudioSettingsButton } from './AudioSettingsModal';
 import { DailyMissionsModal } from './DailyMissionsModal';
+import { DailyWheelModal } from './DailyWheelModal';
 import { GameModeSelector } from './GameModeSelector';
 import { LeaderboardPanel } from './LeaderboardModal';
 import { MultiplayerLobbyModal } from './MultiplayerLobbyModal';
@@ -59,6 +60,7 @@ export function StudentHub({
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  const [wheelOpen, setWheelOpen] = useState(false);
   const [claimableMissions, setClaimableMissions] = useState(() =>
     countClaimableDailyMissions(student.id)
   );
@@ -142,10 +144,21 @@ export function StudentHub({
           onOpenRanking={() => setActiveTab('ranking')}
           onOpenMultiplayer={() => setMultiplayerOpen(true)}
           onOpenMissions={() => setMissionsOpen(true)}
+          onOpenWheel={() => setWheelOpen(true)}
           onLogout={onLogout}
         />
 
-        {/* Modais Fase 2: Missões Diárias & Títulos + Arena Multiplayer */}
+        {/* Modais: Roleta Diária, Missões Diárias & Títulos + Arena Multiplayer */}
+        {wheelOpen && (
+          <DailyWheelModal
+            student={student}
+            onUpdateStudent={async (updated) => {
+              await onUpdateStudent(updated);
+            }}
+            onClose={() => setWheelOpen(false)}
+          />
+        )}
+
         <DailyMissionsModal
           isOpen={missionsOpen}
           student={student}
@@ -195,7 +208,7 @@ export function StudentHub({
                   : 'text-slate-400 hover:text-white'
               }`}
             >
-              6 Modalidades (Jogar)
+              11 Modalidades (Jogar)
             </button>
             <button
               type="button"
@@ -310,6 +323,13 @@ export function StudentHub({
                           {claimableMissions}
                         </span>
                       )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWheelOpen(true)}
+                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-fuchsia-400/50 bg-fuchsia-500/15 px-2.5 py-1 text-[11px] font-extrabold text-fuchsia-200 hover:bg-fuchsia-400 hover:text-slate-950 transition-colors"
+                    >
+                      <span>🎡 Roleta</span>
                     </button>
                   </div>
                 ) : (
@@ -445,7 +465,17 @@ export function StudentHub({
           <span>Ranking</span>
         </button>
       </nav>
-      {/* Modais Fase 2: Missões Diárias & Títulos + Arena Multiplayer */}
+      {/* Modais: Roleta Diária, Missões Diárias & Títulos + Arena Multiplayer */}
+      {wheelOpen && (
+        <DailyWheelModal
+          student={student}
+          onUpdateStudent={async (updated) => {
+            await onUpdateStudent(updated);
+          }}
+          onClose={() => setWheelOpen(false)}
+        />
+      )}
+
       <DailyMissionsModal
         isOpen={missionsOpen}
         student={student}

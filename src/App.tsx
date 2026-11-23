@@ -7,29 +7,37 @@ import { MobileControls, MobileInputState } from './components/MobileControls';
 import { ObbyCanvas } from './components/ObbyCanvas';
 import { StudentHub } from './components/StudentHub';
 import {
+  grantStreakBonusSpin,
+  isXpBoostActive,
+} from './data/dailyWheel';
+import {
   computeUnlockedTitles,
   recordActivityForMissions,
 } from './data/missionsAndTitles';
 import { generateWorldLevel } from './game/levelGenerator';
 import {
+  clearLegacySessionStorage,
   CloudDiagnostics,
   createNewStudent,
   deleteStudent,
   fetchStudentByIdFromCloud,
   fetchStudentsFromCloud,
   getCloudDiagnostics,
-  getLastStudentId,
   getStorageMode,
   loadStudents,
   saveStudentProgress,
-  setLastStudentId,
   subscribeCloudDiagnostics,
   subscribeStudentsRealtime,
 } from './services/storageService';
+import { BattleRoyaleGame } from './three/BattleRoyaleGame';
 import { CaeteBoatGame } from './three/CaeteBoatGame';
 import { MathDuel1v1Game } from './three/MathDuel1v1Game';
 import { MathPenaltyGame } from './three/MathPenaltyGame';
+import { MathRunnerGame } from './three/MathRunnerGame';
+import { PropHuntGame } from './three/PropHuntGame';
+import { RisingTideGame } from './three/RisingTideGame';
 import { SurvivalArenaGame } from './three/SurvivalArenaGame';
+import { TreasureHuntGame } from './three/TreasureHuntGame';
 import { TurboRaceGame } from './three/TurboRaceGame';
 import { VehicleRallyGame } from './three/VehicleRallyGame';
 import {
@@ -61,8 +69,8 @@ export default function App() {
   studentsRef.current = students;
 
   const [loading, setLoading] = useState(true);
+  // Always starts null: no student session is ever auto-restored or pre-selected from cloud/cache
   const [activeStudentId, setActiveStudentId] = useState<string | null>(null);
-  const [lastStudentId, setLastStudentIdState] = useState<string | null>(() => getLastStudentId());
   const [adminMode, setAdminMode] = useState(false);
 
   const [playingMode, setPlayingMode] = useState<GameModeType | null>(null);
@@ -159,16 +167,40 @@ export default function App() {
     return generateWorldLevel(playingWorldId, playingDifficulty, activeStudent?.id);
   }, [playingMode, playingWorldId, playingDifficulty, runSeed, activeStudent?.id]);
 
-  // Guaranteed Student Login with fresh cloud revalidation
-  const handleLoginStudent = useCallback(async (stu: StudentProfile) => {
-    const freshCloud = await fetchStudentByIdFromCloud(stu.id);
-    const authoritative = freshCloud || stu;
-    setStudents((prev) => upsertAndSortStudents(prev, authoritative));
-    setLastStudentId(authoritative.id);
-    setLastStudentIdState(authoritative.id);
-    setActiveStudentId(authoritative.id);
-    setLastSyncedAt(new Date());
-  }, []);
+  // Mandatory App-level PIN lock: impossible to authenticate without valid 4-digit PIN
+  const handleLoginStudent = useCallback(
+    async (
+      studentId: string,
+      enteredPin: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const cleanId = String(studentId || '').trim();
+      const cleanPin = String(enteredPin || '').trim();
+      if (!cleanId || cleanPin.length !== 4) {
+        return { ok: false, error: 'PIN incorreto' };
+      }
+
+      const freshCloud = await fetchStudentByIdFromCloud(cleanId);
+      const localFallback = studentsRef.current.find((s) => s.id === cleanId) || null;
+      const authoritative = freshCloud || localFallback;
+
+      if (!authoritative) {
+        return { ok: false, error: 'Conta de aluno não encontrada.' };
+      }
+
+      if (
+        !authoritative.pin ||
+        String(authoritative.pin).trim() !== cleanPin
+      ) {
+        return { ok: false, error: 'PIN incorreto' };
+      }
+
+      setStudents((prev) => upsertAndSortStudents(prev, authoritative));
+      setActiveStudentId(authoritative.id);
+      setLastSyncedAt(new Date());
+      return { ok: true };
+    },
+    []
+  );
 
   // Student progress / cosmetics / school / aura update (always saves to Supabase with merge protection)
   const handleUpdateStudent = useCallback(async (updated: StudentProfile) => {
@@ -229,8 +261,6 @@ export default function App() {
       const { student } = await createNewStudent(input);
       studentsRef.current = upsertAndSortStudents(studentsRef.current, student);
       setStudents(studentsRef.current);
-      setLastStudentId(student.id);
-      setLastStudentIdState(student.id);
       setAdminMode(false);
       setActiveStudentId(student.id);
       setLastSyncedAt(new Date());
@@ -257,10 +287,8 @@ export default function App() {
   const handleDeleteStudent = useCallback(async (studentId: string) => {
     studentsRef.current = studentsRef.current.filter((s) => s.id !== studentId);
     setStudents(studentsRef.current);
+    setActiveStudentId((curr) => (curr === studentId ? null : curr));
     await deleteStudent(studentId);
-    if (getLastStudentId() === null) {
-      setLastStudentIdState(null);
-    }
   }, []);
 
   // Guaranteed save on EVERY answered question & match completion (immune to React batching)
@@ -278,12 +306,22 @@ export default function App() {
 
       if (delta.correctDelta > 0) {
         recordActivityForMissions(activeStudentId, 'correct_answer', delta.correctDelta);
+        // Unlock +1 bonus Daily Wheel spin every 5 consecutive correct answers (capped at 3/day)
+        if (delta.streak >= 5 && delta.streak % 5 === 0) {
+          grantStreakBonusSpin(activeStudentId);
+        }
       }
+
+      // Apply active 2x XP boost from Daily Wheel (10 min duration)
+      const effectiveXpGain =
+        delta.xpGain > 0 && isXpBoostActive(activeStudentId)
+          ? delta.xpGain * 2
+          : delta.xpGain;
 
       const candidateStudent: StudentProfile = {
         ...current,
-        xp: current.xp + delta.xpGain,
-        weeklyXp: (current.weeklyXp || 0) + delta.xpGain,
+        xp: current.xp + effectiveXpGain,
+        weeklyXp: (current.weeklyXp || 0) + effectiveXpGain,
         coins: current.coins + delta.coinsGain,
         questionsAnswered: current.questionsAnswered + delta.answeredDelta,
         questionsCorrect: current.questionsCorrect + delta.correctDelta,
@@ -354,6 +392,15 @@ export default function App() {
 
   const handleLogout = useCallback(() => {
     setActiveStudentId(null);
+    setPlayingMode(null);
+    setPlayingWorldId(null);
+    setMultiplayerSession(null);
+    setTrapFeedback(null);
+    setAdminMode(false);
+    clearLegacySessionStorage();
+    if (typeof window !== 'undefined' && window.history?.replaceState) {
+      window.history.replaceState({}, '', '/');
+    }
     void refreshStudentsFromCloud();
   }, [refreshStudentsFromCloud]);
 
@@ -410,7 +457,6 @@ export default function App() {
         <AuthPortal
           students={students}
           storageMode={storageMode}
-          lastStudentId={lastStudentId}
           onRefreshStudents={refreshStudentsFromCloud}
           onLoginStudent={handleLoginStudent}
           onRegisterStudent={handleRegisterStudent}
@@ -541,6 +587,96 @@ export default function App() {
       <>
         {renderSaveIndicator()}
         <CaeteBoatGame
+          student={activeStudent}
+          worldId={playingWorldId}
+          difficulty={playingDifficulty}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onProgressEvent={handleProgressEvent}
+          onExit={handleExitGame}
+        />
+      </>
+    );
+  }
+
+  // Screen 3F-2: Modalidade 7 — A Maré Subiu! (Ajuruteua)
+  if (playingMode === 'rising_tide' && playingWorldId !== null) {
+    return (
+      <>
+        {renderSaveIndicator()}
+        <RisingTideGame
+          student={activeStudent}
+          worldId={playingWorldId}
+          difficulty={playingDifficulty}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onProgressEvent={handleProgressEvent}
+          onExit={handleExitGame}
+        />
+      </>
+    );
+  }
+
+  // Screen 3F-3: Modalidade 8 — Corredor de Portões Multiplicadores (Math Runner)
+  if (playingMode === 'math_runner' && playingWorldId !== null) {
+    return (
+      <>
+        {renderSaveIndicator()}
+        <MathRunnerGame
+          student={activeStudent}
+          worldId={playingWorldId}
+          difficulty={playingDifficulty}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onProgressEvent={handleProgressEvent}
+          onExit={handleExitGame}
+        />
+      </>
+    );
+  }
+
+  // Screen 3F-4: Modalidade 9 — Esconde-Esconde Disfarçado (Prop Hunt)
+  if (playingMode === 'prop_hunt' && playingWorldId !== null) {
+    return (
+      <>
+        {renderSaveIndicator()}
+        <PropHuntGame
+          student={activeStudent}
+          worldId={playingWorldId}
+          difficulty={playingDifficulty}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onProgressEvent={handleProgressEvent}
+          onExit={handleExitGame}
+        />
+      </>
+    );
+  }
+
+  // Screen 3F-5: Modalidade 10 — Caça ao Tesouro com Cadeado Numérico
+  if (playingMode === 'treasure_hunt' && playingWorldId !== null) {
+    return (
+      <>
+        {renderSaveIndicator()}
+        <TreasureHuntGame
+          student={activeStudent}
+          worldId={playingWorldId}
+          difficulty={playingDifficulty}
+          muted={muted}
+          onToggleMute={handleToggleMute}
+          onProgressEvent={handleProgressEvent}
+          onExit={handleExitGame}
+        />
+      </>
+    );
+  }
+
+  // Screen 3F-6: Modalidade 11 — Batalha Royale Edu (Arena Laser 10 Jogadores)
+  if (playingMode === 'battle_royale' && playingWorldId !== null) {
+    return (
+      <>
+        {renderSaveIndicator()}
+        <BattleRoyaleGame
           student={activeStudent}
           worldId={playingWorldId}
           difficulty={playingDifficulty}

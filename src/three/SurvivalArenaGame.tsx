@@ -387,11 +387,13 @@ export function SurvivalArenaGame({
 
     rebuildTileTexturesForWave(0);
 
-    // Build Player R6 Avatar with equipped Brasileirão Jersey & Hat
+    // Build Player R6 Avatar with all 4 equipped wardrobe slots
     const avatarRig: AvatarRig = createAvatarRig(
       student.avatarColor,
       student.equippedHat,
-      student.equippedJersey
+      student.equippedJersey,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
     );
     scene.add(avatarRig.root);
 

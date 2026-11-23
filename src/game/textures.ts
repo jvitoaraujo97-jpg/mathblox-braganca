@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { getPbrTextureSet } from '../three/textureFactory';
 
 const studTextureCache = new Map<string, THREE.CanvasTexture>();
+let cachedLavaTexture: THREE.CanvasTexture | null = null;
+let cachedFaceTexture: THREE.CanvasTexture | null = null;
 
 export function createStudTexture(
   colorHex: string,
@@ -12,64 +15,40 @@ export function createStudTexture(
   const cached = studTextureCache.get(key);
   if (cached) return cached;
 
+  // Garante aquecimento do cache único PBR em textureFactory.ts
+  const sharedStud = getPbrTextureSet('robloxStud', maxAnisotropy);
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
 
-  // Base block color
+  // Base block color + relevo reutilizando a textura PBR compartilhada de studs
   ctx.fillStyle = colorHex;
   ctx.fillRect(0, 0, size, size);
+  const baseImg = sharedStud.map.image as HTMLCanvasElement | undefined;
+  if (baseImg) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.28;
+    ctx.drawImage(baseImg, 0, 0, size, size);
+    ctx.restore();
+  }
 
-  // Subtle brick edge bevel
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.14)';
   ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, size - 4, size - 4);
-
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 2;
   ctx.strokeRect(5, 5, size - 10, size - 10);
-
-  // Classic 2x2 studs per tile
-  const positions = [size * 0.25, size * 0.75];
-  const radius = size * 0.15;
-
-  for (const cx of positions) {
-    for (const cy of positions) {
-      // Drop shadow beneath stud
-      ctx.beginPath();
-      ctx.arc(cx + 2, cy + 3, radius, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-      ctx.fill();
-
-      // Stud body
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = colorHex;
-      ctx.fill();
-
-      // Stud rim highlight & shadow
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, Math.PI * 0.9, Math.PI * 1.85);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, radius, -Math.PI * 0.1, Math.PI * 0.85);
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-  }
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(Math.max(1, repeatX), Math.max(1, repeatZ));
-  texture.anisotropy = Math.min(8, maxAnisotropy);
+  texture.anisotropy = Math.min(4, maxAnisotropy);
+  texture.userData.isSharedCachedTexture = true;
   texture.needsUpdate = true;
 
   studTextureCache.set(key, texture);
@@ -77,6 +56,7 @@ export function createStudTexture(
 }
 
 export function createLavaTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  if (cachedLavaTexture) return cachedLavaTexture;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -86,7 +66,6 @@ export function createLavaTexture(maxAnisotropy: number): THREE.CanvasTexture {
   ctx.fillStyle = '#E03200';
   ctx.fillRect(0, 0, size, size);
 
-  // Organic glowing magma cells
   const blobs = [
     { x: 42, y: 48, r: 44, c: '#FF6A00' },
     { x: 150, y: 70, r: 54, c: '#FF5500' },
@@ -107,7 +86,6 @@ export function createLavaTexture(maxAnisotropy: number): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Crust fissures
   ctx.strokeStyle = 'rgba(90, 12, 0, 0.45)';
   ctx.lineWidth = 6;
   ctx.beginPath();
@@ -121,12 +99,15 @@ export function createLavaTexture(maxAnisotropy: number): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(28, 28);
-  texture.anisotropy = Math.min(8, maxAnisotropy);
+  texture.anisotropy = Math.min(4, maxAnisotropy);
+  texture.userData.isSharedCachedTexture = true;
   texture.needsUpdate = true;
+  cachedLavaTexture = texture;
   return texture;
 }
 
 export function createFaceTexture(): THREE.CanvasTexture {
+  if (cachedFaceTexture) return cachedFaceTexture;
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -136,7 +117,6 @@ export function createFaceTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#FCD34D';
   ctx.fillRect(0, 0, size, size);
 
-  // Eyes
   ctx.fillStyle = '#0F172A';
   ctx.beginPath();
   ctx.ellipse(88, 102, 16, 22, 0, 0, Math.PI * 2);
@@ -145,14 +125,12 @@ export function createFaceTexture(): THREE.CanvasTexture {
   ctx.ellipse(168, 102, 16, 22, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Eye sparkles
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
   ctx.arc(93, 94, 5, 0, Math.PI * 2);
   ctx.arc(173, 94, 5, 0, Math.PI * 2);
   ctx.fill();
 
-  // Smile
   ctx.strokeStyle = '#0F172A';
   ctx.lineWidth = 10;
   ctx.lineCap = 'round';
@@ -162,7 +140,9 @@ export function createFaceTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.isSharedCachedTexture = true;
   tex.needsUpdate = true;
+  cachedFaceTexture = tex;
   return tex;
 }
 

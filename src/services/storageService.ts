@@ -1,12 +1,67 @@
 import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { INITIAL_STUDENTS } from '../data/students';
 import { getWorldIdForGrade } from '../data/worlds';
-import { normalizeCosmeticId } from '../three/cosmeticBuilder';
+import { getCosmeticSlot, normalizeCosmeticId } from '../three/cosmeticBuilder';
 import { GradeLevel, MovementStyle, StudentProfile } from '../types/game';
 
 const OFFLINE_LOCAL_STORAGE_KEY = 'mathblox_obby_students_v1';
-const LAST_STUDENT_ID_KEY = 'mathblox_last_student_id';
 const PENDING_SAVES_KEY = 'mathblox_pending_saves_v1';
+const WARDROBE_SLOTS_CACHE_KEY = 'mathblox_wardrobe_slots_v1';
+
+const LEGACY_SESSION_KEYS = [
+  'mathblox_last_student_id',
+  'mathblox_last_pin',
+  'mathblox_active_student',
+];
+
+/**
+ * Removes any legacy cached student ID / PIN pointers from localStorage and sessionStorage
+ * so shared or QR-opened devices never display or pre-select a previous user's account.
+ */
+export function clearLegacySessionStorage(): void {
+  if (typeof window === 'undefined') return;
+  for (const key of LEGACY_SESSION_KEYS) {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore sandbox storage restrictions
+    }
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // Ignore sandbox storage restrictions
+    }
+  }
+}
+
+clearLegacySessionStorage();
+
+interface CachedWardrobeSlots {
+  equippedBack: string | null;
+  equippedAura: string | null;
+}
+
+function saveWardrobeSlotsFallback(studentId: string, back: string | null, aura: string | null): void {
+  try {
+    const raw = localStorage.getItem(WARDROBE_SLOTS_CACHE_KEY);
+    const map: Record<string, CachedWardrobeSlots> = raw ? JSON.parse(raw) : {};
+    map[studentId] = { equippedBack: back, equippedAura: aura };
+    localStorage.setItem(WARDROBE_SLOTS_CACHE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readWardrobeSlotsFallback(studentId: string): CachedWardrobeSlots | null {
+  try {
+    const raw = localStorage.getItem(WARDROBE_SLOTS_CACHE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, CachedWardrobeSlots>;
+    return map[studentId] || null;
+  } catch {
+    return null;
+  }
+}
 
 function cleanEnvVar(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -98,6 +153,29 @@ const unsupportedDbColumns = new Set<string>();
 
 export function sanitizeStudent(s: StudentProfile): StudentProfile {
   const grade = (s.grade || '5º Ano') as GradeLevel;
+
+  // Separate & auto-migrate any legacy back/aura item accidentally saved inside equippedHat
+  let hat = normalizeCosmeticId(s.equippedHat ?? null);
+  let back = normalizeCosmeticId(s.equippedBack ?? null);
+  let aura = normalizeCosmeticId(s.equippedAura ?? null);
+
+  if (hat) {
+    const slot = getCosmeticSlot(hat);
+    if (slot === 'back') {
+      if (!back) back = hat;
+      hat = null;
+    } else if (slot === 'aura') {
+      if (!aura) aura = hat;
+      hat = null;
+    }
+  }
+  if (back && getCosmeticSlot(back) !== 'back') {
+    back = null;
+  }
+  if (aura && getCosmeticSlot(aura) !== 'aura') {
+    aura = null;
+  }
+
   return {
     id: String(s.id),
     name: String(s.name || 'Aluno').trim(),
@@ -114,10 +192,10 @@ export function sanitizeStudent(s: StudentProfile): StudentProfile {
     unlockedItems: Array.isArray(s.unlockedItems)
       ? Array.from(new Set(s.unlockedItems.map((id) => normalizeCosmeticId(id) || id)))
       : [],
-    equippedHat: normalizeCosmeticId(s.equippedHat ?? null),
+    equippedHat: hat,
     equippedJersey: s.equippedJersey || null,
-    equippedBack: s.equippedBack ?? null,
-    equippedAura: s.equippedAura ?? null,
+    equippedBack: back,
+    equippedAura: aura,
     avatarColor: s.avatarColor || '#3B82F6',
     movementStyle: (s.movementStyle || 'classic') as MovementStyle,
     auraPower: Math.max(0, Math.round(Number(s.auraPower) || 0)),
@@ -192,8 +270,14 @@ export function mapRowToStudent(row: Record<string, unknown>): StudentProfile {
     ? rawUnlockedTitles.map((t) => String(t))
     : [];
 
+  const studentId = String(row.id || '');
+  const hasRemoteBack = 'equipped_back' in row || 'equippedBack' in row;
+  const hasRemoteAura = 'equipped_aura' in row || 'equippedAura' in row;
+  const fallbackSlots =
+    !hasRemoteBack || !hasRemoteAura ? readWardrobeSlotsFallback(studentId) : null;
+
   return sanitizeStudent({
-    id: String(row.id || ''),
+    id: studentId,
     name: String(row.name || 'Aluno'),
     grade,
     worldId,
@@ -208,8 +292,12 @@ export function mapRowToStudent(row: Record<string, unknown>): StudentProfile {
     unlockedItems,
     equippedHat: (row.equipped_hat ?? row.equippedHat ?? null) as string | null,
     equippedJersey: (row.equipped_jersey ?? row.equippedJersey ?? null) as string | null,
-    equippedBack: (row.equipped_back ?? row.equippedBack ?? null) as string | null,
-    equippedAura: (row.equipped_aura ?? row.equippedAura ?? null) as string | null,
+    equippedBack: hasRemoteBack
+      ? ((row.equipped_back ?? row.equippedBack ?? null) as string | null)
+      : (fallbackSlots?.equippedBack ?? null),
+    equippedAura: hasRemoteAura
+      ? ((row.equipped_aura ?? row.equippedAura ?? null) as string | null)
+      : (fallbackSlots?.equippedAura ?? null),
     avatarColor: String(row.avatar_color ?? row.avatarColor ?? '#3B82F6'),
     movementStyle: String(
       row.movement_style ?? row.movementStyle ?? 'classic'
@@ -324,28 +412,8 @@ export function subscribeCloudDiagnostics(listener: DiagnosticsListener): () => 
   };
 }
 
-// =============================================================================
-// LAST LOGGED-IN STUDENT ID CONVENIENCE HELPER (ONLY ID IN LOCALSTORAGE)
-// =============================================================================
-export function getLastStudentId(): string | null {
-  try {
-    return localStorage.getItem(LAST_STUDENT_ID_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setLastStudentId(studentId: string | null): void {
-  try {
-    if (studentId) {
-      localStorage.setItem(LAST_STUDENT_ID_KEY, studentId);
-    } else {
-      localStorage.removeItem(LAST_STUDENT_ID_KEY);
-    }
-  } catch {
-    // Ignore restricted sandbox errors
-  }
-}
+// Note: Student login sessions are strictly in-memory only.
+// No last-logged-in student ID or PIN is ever persisted to localStorage or sessionStorage.
 
 // =============================================================================
 // OFFLINE RETRY QUEUE (ONLY FOR FAILED WRITES WHEN CELLULAR SIGNAL DROPS)
@@ -638,7 +706,6 @@ export async function createNewStudent(input: {
     const current = readOfflineFallbackStudents();
     const next = sortStudentsByXp([...current, newStudent]);
     writeOfflineFallbackStudents(next);
-    setLastStudentId(newStudent.id);
     setSyncState('saved');
     return { student: newStudent };
   }
@@ -654,7 +721,6 @@ export async function createNewStudent(input: {
     );
   }
 
-  setLastStudentId(data.id);
   if (typeof diagnostics.cloudStudentCount === 'number') {
     diagnostics.cloudStudentCount += 1;
   }
@@ -672,6 +738,7 @@ export async function saveStudentProgress(
     ...updatedStudent,
     updatedAt: new Date().toISOString(),
   });
+  saveWardrobeSlotsFallback(clean.id, clean.equippedBack ?? null, clean.equippedAura ?? null);
 
   if (!supabase) {
     const current = readOfflineFallbackStudents();
@@ -753,9 +820,6 @@ if (typeof window !== 'undefined') {
 
 export async function deleteStudent(studentId: string): Promise<boolean> {
   removePendingSave(studentId);
-  if (getLastStudentId() === studentId) {
-    setLastStudentId(null);
-  }
 
   if (!supabase) {
     const next = readOfflineFallbackStudents().filter((s) => s.id !== studentId);

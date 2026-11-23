@@ -418,6 +418,305 @@ export function buildJerseyTextures(jerseyId: JerseyId | string): JerseyTextures
       drawGeometricCrest(fCtx, 180, 74, '#DC2626', '#111827', '#F8FAFC');
       break;
     }
+    case 'fantasia_marujo': {
+      // Traje da Marujada de Bragança: branco elegante com faixa diagonal vermelha/azul e detalhes dourados
+      paintBothBase('#F8FAFC');
+      sleeveColor = '#F8FAFC';
+      shortsColor = '#1E3A8A';
+      fCtx.save();
+      fCtx.strokeStyle = '#DC2626';
+      fCtx.lineWidth = 34;
+      fCtx.beginPath();
+      fCtx.moveTo(225, 0);
+      fCtx.lineTo(30, 256);
+      fCtx.stroke();
+      fCtx.strokeStyle = '#1D4ED8';
+      fCtx.lineWidth = 14;
+      fCtx.beginPath();
+      fCtx.moveTo(240, 12);
+      fCtx.lineTo(45, 260);
+      fCtx.stroke();
+      fCtx.restore();
+      // Botões dourados e punhos festivos
+      fCtx.fillStyle = '#FACC15';
+      for (const by of [76, 126, 176]) {
+        fCtx.beginPath();
+        fCtx.arc(128, by, 8, 0, Math.PI * 2);
+        fCtx.fill();
+      }
+      drawCollar(fCtx, '#DC2626', true);
+      bCtx.fillStyle = '#DC2626';
+      bCtx.fillRect(0, 212, 256, 22);
+      bCtx.fillStyle = '#FACC15';
+      bCtx.fillRect(0, 204, 256, 8);
+      break;
+    }
+    case 'fantasia_pescador': {
+      // Pescador do Caeté: camisa listrada azul-marinho e branco + colete utilitário cáqui com bolsos
+      sleeveColor = '#1E3A8A';
+      shortsColor = '#78350F';
+      for (let i = 0; i < 8; i++) {
+        const col = i % 2 === 0 ? '#1E3A8A' : '#F8FAFC';
+        fCtx.fillStyle = col;
+        fCtx.fillRect(0, i * 32, 256, 32);
+        bCtx.fillStyle = col;
+        bCtx.fillRect(0, i * 32, 256, 32);
+      }
+      // Colete utilitário marrom-areia
+      fCtx.fillStyle = '#D97706';
+      fCtx.fillRect(0, 0, 88, 256);
+      fCtx.fillRect(168, 0, 88, 256);
+      fCtx.fillStyle = '#92400E';
+      fCtx.fillRect(16, 140, 56, 48);
+      fCtx.fillRect(184, 140, 56, 48);
+      bCtx.fillStyle = '#D97706';
+      bCtx.fillRect(18, 0, 220, 256);
+      break;
+    }
+    case 'fantasia_guara': {
+      // Guardião do Guará: traje vermelho-escarlate com detalhes de penas douradas
+      paintBothBase('#DC2626');
+      sleeveColor = '#B91C1C';
+      shortsColor = '#7F1D1D';
+      fCtx.fillStyle = '#FACC15';
+      for (let i = 0; i < 5; i++) {
+        fCtx.beginPath();
+        fCtx.moveTo(128, 70 + i * 24);
+        fCtx.lineTo(128 - (65 - i * 8), 46 + i * 24);
+        fCtx.lineTo(128 - (45 - i * 6), 86 + i * 24);
+        fCtx.closePath();
+        fCtx.fill();
+        fCtx.beginPath();
+        fCtx.moveTo(128, 70 + i * 24);
+        fCtx.lineTo(128 + (65 - i * 8), 46 + i * 24);
+        fCtx.lineTo(128 + (45 - i * 6), 86 + i * 24);
+        fCtx.closePath();
+        fCtx.fill();
+      }
+      drawCollar(fCtx, '#FACC15', true);
+      bCtx.strokeStyle = '#FACC15';
+      bCtx.lineWidth = 10;
+      bCtx.beginPath();
+      bCtx.moveTo(40, 50);
+      bCtx.lineTo(128, 130);
+      bCtx.lineTo(216, 50);
+      bCtx.stroke();
+      break;
+    }
+    case 'fantasia_astronauta': {
+      // Traje Astronauta NASA: branco espacial com painel peitoral colorido e listras
+      paintBothBase('#F8FAFC');
+      sleeveColor = '#E2E8F0';
+      shortsColor = '#F1F5F9';
+      fCtx.fillStyle = '#1D4ED8';
+      fCtx.fillRect(0, 198, 256, 20);
+      fCtx.fillStyle = '#DC2626';
+      fCtx.fillRect(0, 218, 256, 14);
+      // Painel de controle peitoral
+      fCtx.fillStyle = '#334155';
+      fCtx.fillRect(68, 66, 120, 86);
+      fCtx.fillStyle = '#38BDF8';
+      fCtx.fillRect(82, 82, 42, 24);
+      fCtx.fillStyle = '#22C55E';
+      fCtx.fillRect(136, 82, 36, 12);
+      fCtx.fillStyle = '#EF4444';
+      fCtx.fillRect(136, 102, 16, 16);
+      fCtx.fillStyle = '#FACC15';
+      fCtx.fillRect(158, 102, 16, 16);
+      bCtx.fillStyle = '#1D4ED8';
+      bCtx.fillRect(58, 56, 140, 120);
+      bCtx.fillStyle = '#F8FAFC';
+      bCtx.font = '900 34px sans-serif';
+      bCtx.textAlign = 'center';
+      bCtx.fillText('NASA', 128, 126);
+      break;
+    }
+    case 'fantasia_ninja': {
+      // Ninja das Sombras: preto grafite com faixas vermelhas cruzadas e cinto
+      paintBothBase('#111827');
+      sleeveColor = '#0F172A';
+      shortsColor = '#090D16';
+      fCtx.strokeStyle = '#DC2626';
+      fCtx.lineWidth = 22;
+      fCtx.beginPath();
+      fCtx.moveTo(20, 10);
+      fCtx.lineTo(236, 220);
+      fCtx.moveTo(236, 10);
+      fCtx.lineTo(20, 220);
+      fCtx.stroke();
+      fCtx.fillStyle = '#B91C1C';
+      fCtx.fillRect(0, 204, 256, 28);
+      bCtx.strokeStyle = '#DC2626';
+      bCtx.lineWidth = 18;
+      bCtx.beginPath();
+      bCtx.moveTo(30, 20);
+      bCtx.lineTo(226, 210);
+      bCtx.moveTo(226, 20);
+      bCtx.lineTo(30, 210);
+      bCtx.stroke();
+      break;
+    }
+    case 'fantasia_piloto_grau': {
+      // Jaqueta Motociclista Racing: preto/laranja/branco com faixas esportivas
+      paintBothBase('#0F172A');
+      sleeveColor = '#F97316';
+      shortsColor = '#1E293B';
+      fCtx.fillStyle = '#F97316';
+      fCtx.fillRect(0, 66, 256, 44);
+      fCtx.fillStyle = '#FFFFFF';
+      fCtx.fillRect(0, 110, 256, 18);
+      // Zíper metálico central
+      fCtx.fillStyle = '#E2E8F0';
+      fCtx.fillRect(122, 0, 12, 256);
+      bCtx.fillStyle = '#F97316';
+      bCtx.fillRect(0, 66, 256, 50);
+      bCtx.fillStyle = '#FFFFFF';
+      bCtx.font = '900 34px sans-serif';
+      bCtx.textAlign = 'center';
+      bCtx.fillText('GRAU PRO', 128, 102);
+      break;
+    }
+    case 'fantasia_cavaleiro': {
+      // Armadura Cavaleiro Dourado: placas metálicas douradas e emblema real
+      paintBothBase('#CA8A04');
+      sleeveColor = '#EAB308';
+      shortsColor = '#854D0E';
+      fCtx.fillStyle = '#FACC15';
+      fCtx.fillRect(16, 18, 224, 108);
+      fCtx.fillRect(28, 138, 200, 96);
+      fCtx.strokeStyle = '#713F12';
+      fCtx.lineWidth = 8;
+      fCtx.strokeRect(16, 18, 224, 108);
+      fCtx.strokeRect(28, 138, 200, 96);
+      drawGeometricCrest(fCtx, 128, 76, '#1D4ED8', '#FACC15', '#FFFFFF');
+      bCtx.strokeStyle = '#FEF08A';
+      bCtx.lineWidth = 8;
+      bCtx.strokeRect(22, 22, 212, 212);
+      break;
+    }
+    case 'fantasia_pirata': {
+      // Capitão Pirata: casaco bordô com botões dourados e cinto com fivela
+      paintBothBase('#7F1D1D');
+      sleeveColor = '#991B1B';
+      shortsColor = '#1E293B';
+      // Camisa branca por baixo do casaco aberto
+      fCtx.fillStyle = '#F8FAFC';
+      fCtx.fillRect(92, 0, 72, 200);
+      fCtx.fillStyle = '#FACC15';
+      for (const by of [54, 100, 146]) {
+        fCtx.beginPath();
+        fCtx.arc(70, by, 9, 0, Math.PI * 2);
+        fCtx.arc(186, by, 9, 0, Math.PI * 2);
+        fCtx.fill();
+      }
+      // Cinto preto + fivela dourada
+      fCtx.fillStyle = '#0F172A';
+      fCtx.fillRect(0, 192, 256, 36);
+      fCtx.strokeStyle = '#FACC15';
+      fCtx.lineWidth = 8;
+      fCtx.strokeRect(102, 196, 52, 28);
+      bCtx.fillStyle = '#0F172A';
+      bCtx.fillRect(0, 192, 256, 36);
+      break;
+    }
+    case 'fantasia_heroi': {
+      // Super-Herói MathBlox: azul elétrico com raio amarelo no peito
+      paintBothBase('#2563EB');
+      sleeveColor = '#1D4ED8';
+      shortsColor = '#DC2626';
+      fCtx.fillStyle = '#FACC15';
+      fCtx.beginPath();
+      fCtx.moveTo(148, 42);
+      fCtx.lineTo(90, 132);
+      fCtx.lineTo(132, 132);
+      fCtx.lineTo(106, 214);
+      fCtx.lineTo(170, 118);
+      fCtx.lineTo(128, 118);
+      fCtx.closePath();
+      fCtx.fill();
+      fCtx.fillStyle = '#DC2626';
+      fCtx.fillRect(0, 216, 256, 22);
+      bCtx.fillStyle = '#FACC15';
+      bCtx.beginPath();
+      bCtx.arc(128, 128, 46, 0, Math.PI * 2);
+      bCtx.fill();
+      break;
+    }
+    case 'fantasia_cyber': {
+      // Robô Cyber Neon: cinza-escuro metálico com circuitos ciano brilhantes
+      paintBothBase('#1E293B');
+      sleeveColor = '#0F172A';
+      shortsColor = '#0F172A';
+      fCtx.strokeStyle = '#00F5D4';
+      fCtx.lineWidth = 8;
+      fCtx.strokeRect(26, 26, 204, 204);
+      fCtx.beginPath();
+      fCtx.arc(128, 110, 34, 0, Math.PI * 2);
+      fCtx.stroke();
+      fCtx.fillStyle = '#38BDF8';
+      fCtx.beginPath();
+      fCtx.arc(128, 110, 16, 0, Math.PI * 2);
+      fCtx.fill();
+      bCtx.strokeStyle = '#00F5D4';
+      bCtx.lineWidth = 8;
+      bCtx.beginPath();
+      bCtx.moveTo(40, 40);
+      bCtx.lineTo(128, 128);
+      bCtx.lineTo(216, 40);
+      bCtx.moveTo(128, 128);
+      bCtx.lineTo(128, 225);
+      bCtx.stroke();
+      break;
+    }
+    case 'fantasia_skatista': {
+      // Moletom Street Urban: roxo/preto urbano descolado com capuz e bolsos
+      paintBothBase('#581C87');
+      sleeveColor = '#111827';
+      shortsColor = '#1E293B';
+      fCtx.fillStyle = '#A855F7';
+      fCtx.beginPath();
+      fCtx.arc(64, 70, 55, 0, Math.PI * 2);
+      fCtx.arc(198, 155, 62, 0, Math.PI * 2);
+      fCtx.fill();
+      fCtx.fillStyle = '#0F172A';
+      fCtx.fillRect(54, 168, 148, 62);
+      // Cordões brancos do moletom
+      fCtx.fillStyle = '#F8FAFC';
+      fCtx.fillRect(104, 12, 8, 86);
+      fCtx.fillRect(144, 12, 8, 86);
+      bCtx.fillStyle = '#F43F5E';
+      bCtx.font = '900 40px sans-serif';
+      bCtx.textAlign = 'center';
+      bCtx.fillText('STREET', 128, 134);
+      break;
+    }
+    case 'fantasia_medico': {
+      // Cientista / Jaleco Lab: jaleco branco com crachá, gravata azul e bolso de canetas
+      paintBothBase('#FFFFFF');
+      sleeveColor = '#F8FAFC';
+      shortsColor = '#334155';
+      // Gola aberta + camisa azul clara por baixo
+      fCtx.fillStyle = '#38BDF8';
+      fCtx.beginPath();
+      fCtx.moveTo(94, 0);
+      fCtx.lineTo(162, 0);
+      fCtx.lineTo(128, 108);
+      fCtx.closePath();
+      fCtx.fill();
+      // Bolso com canetas coloridas + crachá
+      fCtx.strokeStyle = '#94A3B8';
+      fCtx.lineWidth = 4;
+      fCtx.strokeRect(162, 82, 54, 54);
+      fCtx.fillStyle = '#2563EB';
+      fCtx.fillRect(172, 62, 8, 22);
+      fCtx.fillStyle = '#EF4444';
+      fCtx.fillRect(186, 66, 8, 18);
+      fCtx.fillStyle = '#10B981';
+      fCtx.fillRect(42, 86, 46, 32);
+      bCtx.fillStyle = '#CBD5E1';
+      bCtx.fillRect(40, 170, 176, 18);
+      break;
+    }
     case 'bragantino':
     default: {
       // RB Bragantino: Branca com detalhes geométricos vermelhos e cinza
@@ -442,8 +741,10 @@ export function buildJerseyTextures(jerseyId: JerseyId | string): JerseyTextures
     }
   }
 
-  // Draw number 10 on the back canvas
-  drawBackNumber10(bCtx, numColor, numOutline);
+  // Draw number 10 on the back canvas ONLY for soccer team jerseys (not costumes)
+  if (!String(jerseyId).startsWith('fantasia_')) {
+    drawBackNumber10(bCtx, numColor, numOutline);
+  }
 
   const frontMap = new THREE.CanvasTexture(frontCanvas);
   frontMap.colorSpace = THREE.SRGBColorSpace;
@@ -624,6 +925,102 @@ const JERSEY_CLUB_CONFIGS: Record<JerseyId, JerseyClubConfig> = {
     primary: '#f8fafc',
     secondary: '#dc2626',
     numberColor: '#dc2626',
+  },
+  fantasia_marujo: {
+    id: 'fantasia_marujo',
+    clubName: 'Traje da Marujada',
+    shortTag: 'MAR',
+    primary: '#f8fafc',
+    secondary: '#dc2626',
+    numberColor: '#1d4ed8',
+  },
+  fantasia_pescador: {
+    id: 'fantasia_pescador',
+    clubName: 'Pescador do Caeté',
+    shortTag: 'PES',
+    primary: '#1e3a8a',
+    secondary: '#d97706',
+    numberColor: '#f8fafc',
+  },
+  fantasia_guara: {
+    id: 'fantasia_guara',
+    clubName: 'Guardião do Guará',
+    shortTag: 'GUA',
+    primary: '#dc2626',
+    secondary: '#facc15',
+    numberColor: '#facc15',
+  },
+  fantasia_astronauta: {
+    id: 'fantasia_astronauta',
+    clubName: 'Astronauta NASA',
+    shortTag: 'NASA',
+    primary: '#f8fafc',
+    secondary: '#1d4ed8',
+    numberColor: '#1d4ed8',
+  },
+  fantasia_ninja: {
+    id: 'fantasia_ninja',
+    clubName: 'Ninja das Sombras',
+    shortTag: 'NIN',
+    primary: '#111827',
+    secondary: '#dc2626',
+    numberColor: '#f8fafc',
+  },
+  fantasia_piloto_grau: {
+    id: 'fantasia_piloto_grau',
+    clubName: 'Jaqueta Racing',
+    shortTag: 'GRAU',
+    primary: '#0f172a',
+    secondary: '#f97316',
+    numberColor: '#ffffff',
+  },
+  fantasia_cavaleiro: {
+    id: 'fantasia_cavaleiro',
+    clubName: 'Cavaleiro Dourado',
+    shortTag: 'CAV',
+    primary: '#ca8a04',
+    secondary: '#facc15',
+    numberColor: '#ffffff',
+  },
+  fantasia_pirata: {
+    id: 'fantasia_pirata',
+    clubName: 'Capitão Pirata',
+    shortTag: 'PIR',
+    primary: '#7f1d1d',
+    secondary: '#facc15',
+    numberColor: '#facc15',
+  },
+  fantasia_heroi: {
+    id: 'fantasia_heroi',
+    clubName: 'Super-Herói',
+    shortTag: 'HER',
+    primary: '#2563eb',
+    secondary: '#facc15',
+    numberColor: '#facc15',
+  },
+  fantasia_cyber: {
+    id: 'fantasia_cyber',
+    clubName: 'Robô Cyber Neon',
+    shortTag: 'CYB',
+    primary: '#1e293b',
+    secondary: '#00f5d4',
+    numberColor: '#00f5d4',
+  },
+  fantasia_skatista: {
+    id: 'fantasia_skatista',
+    clubName: 'Moletom Street',
+    shortTag: 'STR',
+    primary: '#581c87',
+    secondary: '#a855f7',
+    numberColor: '#ffffff',
+  },
+  fantasia_medico: {
+    id: 'fantasia_medico',
+    clubName: 'Jaleco Cientista',
+    shortTag: 'LAB',
+    primary: '#ffffff',
+    secondary: '#38bdf8',
+    numberColor: '#0284c7',
   },
 };
 

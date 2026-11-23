@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   animateEquippedAuras,
   buildCosmeticRig,
+  getCosmeticSlot,
   normalizeCosmeticId,
 } from '../three/cosmeticBuilder';
 import { buildJerseyTextures } from '../three/jerseyBuilder';
@@ -16,7 +17,11 @@ export interface AvatarRig {
   rightArmPivot: THREE.Group;
   leftLegPivot: THREE.Group;
   rightLegPivot: THREE.Group;
-  hatContainer: THREE.Group;
+  slotJersey: THREE.Group;
+  slotHat: THREE.Group;
+  slotBack: THREE.Group;
+  slotAura: THREE.Group;
+  hatContainer: THREE.Group; // Backward-compatible alias for slotHat
   trophyProp: THREE.Group;
   championSparksGroup: THREE.Group;
   farmingAuraGroup: THREE.Group;
@@ -24,11 +29,52 @@ export interface AvatarRig {
   hasFireAura: boolean;
 }
 
+function clearCosmeticSlotGroup(slotGroup: THREE.Group): void {
+  while (slotGroup.children.length > 0) {
+    const child = slotGroup.children[0];
+    slotGroup.remove(child);
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+        obj.geometry?.dispose();
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m.dispose());
+        } else if (obj.material) {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
+}
+
 export function createAvatarRig(
   avatarColorHex: string,
   equippedHat: string | null,
-  equippedJersey?: string | null
+  equippedJersey?: string | null,
+  equippedBack?: string | null,
+  equippedAura?: string | null
 ): AvatarRig {
+  // Smart slot routing for backward compatibility if a legacy back/aura ID was passed into equippedHat
+  let resolvedHat = normalizeCosmeticId(equippedHat);
+  let resolvedBack = normalizeCosmeticId(equippedBack);
+  let resolvedAura = normalizeCosmeticId(equippedAura);
+
+  if (resolvedHat) {
+    const hatSlot = getCosmeticSlot(resolvedHat);
+    if (hatSlot === 'back') {
+      if (!resolvedBack) resolvedBack = resolvedHat;
+      resolvedHat = null;
+    } else if (hatSlot === 'aura') {
+      if (!resolvedAura) resolvedAura = resolvedHat;
+      resolvedHat = null;
+    }
+  }
+  if (resolvedBack && getCosmeticSlot(resolvedBack) !== 'back') {
+    resolvedBack = null;
+  }
+  if (resolvedAura && getCosmeticSlot(resolvedAura) !== 'aura') {
+    resolvedAura = null;
+  }
+
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
@@ -112,16 +158,20 @@ export function createAvatarRig(
     ];
   }
 
+  // Slot 1: Named subgroup slot_jersey (Torso, Belt & Emblem)
+  const slotJersey = new THREE.Group();
+  slotJersey.name = 'slot_jersey';
+
   const torso = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.88, 0.44), torsoMaterials);
   torso.position.set(0, 1.3, 0);
   torso.castShadow = true;
   torso.receiveShadow = true;
-  bodyGroup.add(torso);
+  slotJersey.add(torso);
 
-  // Belt & chest accent (only show default emblem when not wearing a club jersey)
+  // Belt & chest accent (only show default emblem when not wearing a club jersey/costume)
   const belt = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.12, 0.47), beltMat);
   belt.position.set(0, 0.92, 0);
-  bodyGroup.add(belt);
+  slotJersey.add(belt);
 
   if (!jerseyData) {
     const emblem = new THREE.Mesh(
@@ -129,8 +179,9 @@ export function createAvatarRig(
       new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.3 })
     );
     emblem.position.set(0, 1.38, 0.22);
-    bodyGroup.add(emblem);
+    slotJersey.add(emblem);
   }
+  bodyGroup.add(slotJersey);
 
   // Arms (pivot at shoulder y = 1.66)
   const makeArm = (xOffset: number): THREE.Group => {
@@ -203,14 +254,36 @@ export function createAvatarRig(
 
   headPivot.add(headMesh, headStud);
 
-  // Hat / Back / Aura attachment using shared 3D cosmeticBuilder
-  const hatContainer = new THREE.Group();
-  hatContainer.position.set(0, 0.64, 0);
-  const builtHat = buildCosmeticRig(normalizeCosmeticId(equippedHat));
-  hatContainer.add(builtHat.group);
-  headPivot.add(hatContainer);
+  // Slot 2: Named subgroup slot_hat (Head / Helmet / Glasses / Crown — moves with headPivot)
+  const slotHat = new THREE.Group();
+  slotHat.name = 'slot_hat';
+  slotHat.position.set(0, 0.64, 0);
+  if (resolvedHat) {
+    slotHat.add(buildCosmeticRig(resolvedHat).group);
+  }
+  headPivot.add(slotHat);
+  const hatContainer = slotHat;
 
   bodyGroup.add(headPivot);
+
+  // Slot 3: Named subgroup slot_back (Cape / Wings / Jetpack / Backpack — moves with bodyGroup torso)
+  const slotBack = new THREE.Group();
+  slotBack.name = 'slot_back';
+  slotBack.position.set(0, 2.42, 0);
+  if (resolvedBack) {
+    slotBack.add(buildCosmeticRig(resolvedBack).group);
+  }
+  bodyGroup.add(slotBack);
+
+  // Slot 4: Named subgroup slot_aura (3D Animated Energy Aura — surrounds entire avatar root)
+  const slotAura = new THREE.Group();
+  slotAura.name = 'slot_aura';
+  slotAura.position.set(0, 2.42, 0);
+  const builtAura = buildCosmeticRig(resolvedAura);
+  if (resolvedAura) {
+    slotAura.add(builtAura.group);
+  }
+  root.add(slotAura);
 
   // Golden Step Sparkles for "Passo Campeão" (movementStyle === 'champion')
   const championSparksGroup = new THREE.Group();
@@ -281,23 +354,58 @@ export function createAvatarRig(
     rightArmPivot,
     leftLegPivot,
     rightLegPivot,
+    slotJersey,
+    slotHat,
+    slotBack,
+    slotAura,
     hatContainer,
     trophyProp,
     championSparksGroup,
     farmingAuraGroup,
-    fireParticles: builtHat.fireParticles,
-    hasFireAura: builtHat.hasFireAura,
+    fireParticles: builtAura.fireParticles,
+    hasFireAura: builtAura.hasFireAura,
   };
 }
 
 export function updateAvatarHat(rig: AvatarRig, equippedHat: string | null): void {
-  while (rig.hatContainer.children.length > 0) {
-    rig.hatContainer.remove(rig.hatContainer.children[0]);
+  clearCosmeticSlotGroup(rig.slotHat);
+  const norm = normalizeCosmeticId(equippedHat);
+  if (norm && getCosmeticSlot(norm) === 'hat') {
+    rig.slotHat.add(buildCosmeticRig(norm).group);
   }
-  const built = buildCosmeticRig(normalizeCosmeticId(equippedHat));
-  rig.hatContainer.add(built.group);
-  rig.fireParticles = built.fireParticles;
-  rig.hasFireAura = built.hasFireAura;
+}
+
+export function updateAvatarBack(rig: AvatarRig, equippedBack: string | null): void {
+  clearCosmeticSlotGroup(rig.slotBack);
+  const norm = normalizeCosmeticId(equippedBack);
+  if (norm && getCosmeticSlot(norm) === 'back') {
+    rig.slotBack.add(buildCosmeticRig(norm).group);
+  }
+}
+
+export function updateAvatarAura(rig: AvatarRig, equippedAura: string | null): void {
+  clearCosmeticSlotGroup(rig.slotAura);
+  const norm = normalizeCosmeticId(equippedAura);
+  if (norm && getCosmeticSlot(norm) === 'aura') {
+    const built = buildCosmeticRig(norm);
+    rig.slotAura.add(built.group);
+    rig.fireParticles = built.fireParticles;
+    rig.hasFireAura = built.hasFireAura;
+  } else {
+    rig.fireParticles = [];
+    rig.hasFireAura = false;
+  }
+}
+
+export function updateAvatarCosmeticSlots(
+  rig: AvatarRig,
+  equippedHat: string | null,
+  equippedBack: string | null,
+  equippedAura: string | null
+): void {
+  updateAvatarHat(rig, equippedHat);
+  updateAvatarBack(rig, equippedBack);
+  updateAvatarAura(rig, equippedAura);
 }
 
 export function animateAvatarRig(

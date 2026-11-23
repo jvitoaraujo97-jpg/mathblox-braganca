@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {
   Camera,
   Car,
+  CheckCircle2,
   Coins,
   DoorOpen,
   Flame,
@@ -13,6 +14,8 @@ import {
   Menu,
   MessageSquare,
   Minimize2,
+  Navigation,
+  Package,
   ShoppingBag,
   Sliders,
   Smile,
@@ -23,36 +26,63 @@ import {
   Volume2,
   VolumeX,
   X,
+  XCircle,
 } from 'lucide-react';
 import { soundEngine } from '../audio/soundEngine';
 import { AudioSettingsModal } from '../components/AudioSettingsModal';
 import { MobileControls, MobileInputState } from '../components/MobileControls';
 import {
+  getWheelSnapshot,
+  subscribeDailyWheel,
+} from '../data/dailyWheel';
+import {
   countClaimableDailyMissions,
   subscribeDailyMissions,
 } from '../data/missionsAndTitles';
+import { getQuestionsForMode } from '../data/questionEngine';
 import { animateAvatarRig, AvatarRig, createAvatarRig } from '../game/avatarBuilder';
 import { PlazaPresenceManager } from '../services/presenceService';
+import { buildPlazaWheelTotem } from './plazaWheelTotem';
+import { logQuestionAttempt } from '../services/researchTelemetry';
 import {
   AvatarEmote,
   GameModeType,
+  MathQuestion,
   MovementStyle,
   OnlinePlayerPresence,
   StudentProfile,
 } from '../types/game';
 import { buildCosmeticRig } from './cosmeticBuilder';
+import { buildFlagpoleMonument } from './flagBuilder';
 import {
   createPbrRenderer,
   disposeSceneResources,
   getGraphicsQuality,
   GraphicsQuality,
   isSoftwareGl,
+  ParticlePool,
   setupTropicalEnvironment,
   subscribeGraphicsQuality,
 } from './graphicsEngine';
 import { getJerseyConfig } from './jerseyBuilder';
+import {
+  buildPlazaExpansion,
+  DELIVERY_DESTINATIONS,
+  DeliveryDestination,
+  EXPANDED_MAP_BOUNDS,
+  EXPANSION_VEHICLES,
+} from './plazaExpansion';
+import { KnockablePropSystem } from './knockableProps';
+import { buildPlazaPlayground } from './plazaPlayground';
+import { buildPlazaVendors } from './plazaVendors';
 import { createTiledPbrTextures } from './textureFactory';
-import { animateKartRig, createKartRig, KartRig, VehicleModelStyle } from './vehicleBuilder';
+import {
+  animateKartRig,
+  createKartRig,
+  isMotorcycleStyle,
+  KartRig,
+  VehicleModelStyle,
+} from './vehicleBuilder';
 
 type PlazaCameraMode = 'angular' | 'aerial' | 'action';
 
@@ -71,6 +101,12 @@ interface NearbyPortalInfo {
     | 'multiplayer'
     | 'penalty'
     | 'caete_boat'
+    | 'rising_tide'
+    | 'math_runner'
+    | 'prop_hunt'
+    | 'treasure_hunt'
+    | 'battle_royale'
+    | 'wheel'
     | 'shop';
   title: string;
   subtitle: string;
@@ -86,6 +122,7 @@ interface SocialPlaza3DProps {
   onOpenRanking: () => void;
   onOpenMultiplayer: () => void;
   onOpenMissions: () => void;
+  onOpenWheel: () => void;
   onLogout: () => void;
   onUpdateStudent: (updated: StudentProfile) => void;
 }
@@ -118,6 +155,26 @@ interface PlazaVehicleDef {
 }
 
 const PLAZA_VEHICLES: PlazaVehicleDef[] = [
+  {
+    id: 'moto_street_red',
+    name: 'Moto Street Vermelha/Preta',
+    style: 'moto_street',
+    primaryHex: '#dc2626',
+    secondaryHex: '#0f172a',
+    spawnX: 6.0,
+    spawnZ: -34.5,
+    spawnRotY: 0,
+  },
+  {
+    id: 'moto_emerald_street',
+    name: 'Moto Street Verde Esmeralda',
+    style: 'moto_street',
+    primaryHex: '#10b981',
+    secondaryHex: '#064e3b',
+    spawnX: 34.5,
+    spawnZ: 6.5,
+    spawnRotY: -Math.PI / 2,
+  },
   {
     id: 'veh_sport_blue',
     name: 'Kart Esportivo Azul',
@@ -158,6 +215,7 @@ const PLAZA_VEHICLES: PlazaVehicleDef[] = [
     spawnZ: 12.0,
     spawnRotY: 0,
   },
+  ...EXPANSION_VEHICLES,
 ];
 
 const DAILY_AURA_COINS_KEY = 'mathblox_daily_aura_coins_v6';
@@ -437,214 +495,7 @@ function createWideEntranceSignTexture(
   return tex;
 }
 
-function createBrazilFlagTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#16a34a';
-  ctx.fillRect(0, 0, 256, 160);
-
-  ctx.fillStyle = '#facc15';
-  ctx.beginPath();
-  ctx.moveTo(128, 18);
-  ctx.lineTo(234, 80);
-  ctx.lineTo(128, 142);
-  ctx.lineTo(22, 80);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle = '#1d4ed8';
-  ctx.beginPath();
-  ctx.arc(128, 80, 40, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.arc(122, 92, 44, -Math.PI * 0.72, -Math.PI * 0.18);
-  ctx.stroke();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createParaFlagTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 160;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(0, 0, 256, 160);
-
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 46;
-  ctx.beginPath();
-  ctx.moveTo(-20, -10);
-  ctx.lineTo(276, 170);
-  ctx.stroke();
-
-  ctx.fillStyle = '#2563eb';
-  ctx.beginPath();
-  const cx = 128;
-  const cy = 80;
-  const spikes = 5;
-  const outerR = 22;
-  const innerR = 9;
-  for (let i = 0; i < spikes * 2; i++) {
-    const r = i % 2 === 0 ? outerR : innerR;
-    const angle = (i * Math.PI) / spikes - Math.PI / 2;
-    const x = cx + Math.cos(angle) * r;
-    const y = cy + Math.sin(angle) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-  ctx.fill();
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * 4. BANDEIRA OFICIAL DO MUNICÍPIO DE BRAGANÇA-PA (CanvasTexture 512 x 320 px):
- * Fundo dividido em Azul Royal (#0047AB) e Branco (#FFFFFF) (sem vermelho),
- * com o Brasão Municipal ao centro: coroa mural dourada no topo, escudo dividido com
- * céu azul + estrela/sol, palmeiras/açaizeiros verdes, ondas azuis do Rio Caeté
- * e listel branco na base com o texto nítido "BRAGANÇA - PA".
- */
-function createBragancaFlagTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 320;
-  const ctx = canvas.getContext('2d')!;
-
-  // Fundo Oficial em Azul Royal (#0047AB) e Branco (#FFFFFF)
-  ctx.fillStyle = '#0047AB';
-  ctx.fillRect(0, 0, 512, 320);
-
-  // Faixa horizontal central larga em Branco (#FFFFFF) + bordas superiores/inferiores em Azul Royal (#0047AB)
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 74, 512, 172);
-
-  // Filetes internos em Azul Royal para destacar o campo branco central
-  ctx.strokeStyle = '#0047AB';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(10, 82, 492, 156);
-
-  const cx = 256;
-  const cy = 152;
-
-  // 1. Coroa Mural Dourada no topo do escudo
-  ctx.fillStyle = '#facc15';
-  ctx.strokeStyle = '#854d0e';
-  ctx.lineWidth = 3;
-  ctx.fillRect(cx - 46, cy - 86, 92, 20);
-  ctx.strokeRect(cx - 46, cy - 86, 92, 20);
-  for (let t = -2; t <= 2; t++) {
-    ctx.fillRect(cx + t * 20 - 7, cy - 98, 14, 14);
-    ctx.strokeRect(cx + t * 20 - 7, cy - 98, 14, 14);
-  }
-
-  // 2. Escudo Clássico Municipal de Bragança-PA
-  ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(cx - 54, cy - 64);
-  ctx.lineTo(cx + 54, cy - 64);
-  ctx.lineTo(cx + 54, cy + 8);
-  ctx.quadraticCurveTo(cx + 54, cy + 58, cx, cy + 72);
-  ctx.quadraticCurveTo(cx - 54, cy + 58, cx - 54, cy + 8);
-  ctx.closePath();
-  ctx.clip();
-
-  // Metade superior do escudo: Céu Azul Royal com Sol/Estrela Dourada
-  ctx.fillStyle = '#0284c7';
-  ctx.fillRect(cx - 60, cy - 66, 120, 72);
-
-  // Sol/Estrela Dourada no escudo
-  ctx.fillStyle = '#fde047';
-  ctx.beginPath();
-  ctx.arc(cx - 22, cy - 34, 13, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Palmeiras / Açaizeiros Verdes estilizados à direita do escudo
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(cx + 22, cy + 12);
-  ctx.lineTo(cx + 22, cy - 28);
-  ctx.stroke();
-
-  ctx.fillStyle = '#15803d';
-  for (let a = 0; a < 5; a++) {
-    const ang = -Math.PI + (a * Math.PI) / 4;
-    ctx.beginPath();
-    ctx.ellipse(
-      cx + 22 + Math.cos(ang) * 14,
-      cy - 30 + Math.sin(ang) * 8,
-      14,
-      5,
-      ang * 0.4,
-      0,
-      Math.PI * 2
-    );
-    ctx.fill();
-  }
-
-  // Parte intermediária verde (margens do Rio Caeté)
-  ctx.fillStyle = '#16a34a';
-  ctx.fillRect(cx - 60, cy + 2, 120, 22);
-
-  // Parte inferior do escudo: Ondas Azuis e Brancas representando o Rio Caeté
-  ctx.fillStyle = '#0047AB';
-  ctx.fillRect(cx - 60, cy + 22, 120, 56);
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 5;
-  for (const wy of [cy + 34, cy + 48, cy + 62]) {
-    ctx.beginPath();
-    for (let wx = cx - 54; wx <= cx + 54; wx += 18) {
-      ctx.quadraticCurveTo(wx + 4, wy - 5, wx + 9, wy);
-      ctx.quadraticCurveTo(wx + 14, wy + 5, wx + 18, wy);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Contorno Dourado e Azul Escuro do Escudo
-  ctx.beginPath();
-  ctx.moveTo(cx - 54, cy - 64);
-  ctx.lineTo(cx + 54, cy - 64);
-  ctx.lineTo(cx + 54, cy + 8);
-  ctx.quadraticCurveTo(cx + 54, cy + 58, cx, cy + 72);
-  ctx.quadraticCurveTo(cx - 54, cy + 58, cx - 54, cy + 8);
-  ctx.closePath();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = '#eab308';
-  ctx.stroke();
-
-  // 3. Faixa / Listel Branco na base do escudo com o texto nítido "BRAGANÇA - PA"
-  ctx.fillStyle = '#ffffff';
-  ctx.strokeStyle = '#0047AB';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.roundRect(cx - 98, cy + 78, 196, 32, 10);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#0047AB';
-  ctx.font = '900 19px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BRAGANÇA - PA', cx, cy + 95);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
+// Bandeiras oficiais (Brasil, Pará e Bragança-PA) extraídas para src/three/flagBuilder.ts
 
 function createStripedAwningTexture(colorA: string, colorB: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -755,6 +606,7 @@ export function SocialPlaza3D({
   onOpenRanking,
   onOpenMultiplayer,
   onOpenMissions,
+  onOpenWheel,
   onLogout,
   onUpdateStudent,
 }: SocialPlaza3DProps) {
@@ -790,6 +642,16 @@ export function SocialPlaza3D({
   const [claimableMissions, setClaimableMissions] = useState(() =>
     countClaimableDailyMissions(student.id)
   );
+  const [wheelSpinsLeft, setWheelSpinsLeft] = useState(
+    () => getWheelSnapshot(student.id).remainingSpins
+  );
+
+  useEffect(() => {
+    setWheelSpinsLeft(getWheelSnapshot(student.id).remainingSpins);
+    return subscribeDailyWheel(() => {
+      setWheelSpinsLeft(getWheelSnapshot(student.id).remainingSpins);
+    });
+  }, [student.id]);
 
   useEffect(() => subscribeGraphicsQuality(setGraphicsQualityState), []);
   useEffect(
@@ -861,16 +723,37 @@ export function SocialPlaza3D({
     [student.equippedJersey]
   );
 
-  // Vehicle Driving State (v10.0)
+  // Vehicle Driving & Bragança Express Delivery State
   const [nearbyVehicle, setNearbyVehicle] = useState<PlazaVehicleDef | null>(null);
   const [drivingVehicleId, setDrivingVehicleId] = useState<string | null>(null);
   const drivingVehicleIdRef = useRef<string | null>(null);
   drivingVehicleIdRef.current = drivingVehicleId;
 
+  const [activeDelivery, setActiveDelivery] = useState<DeliveryDestination | null>(null);
+  const activeDeliveryRef = useRef<DeliveryDestination | null>(null);
+  activeDeliveryRef.current = activeDelivery;
+
+  const [deliveryDistMeters, setDeliveryDistMeters] = useState<number | null>(null);
+  const [deliveryQuiz, setDeliveryQuiz] = useState<{
+    dest: DeliveryDestination;
+    question: MathQuestion;
+    shownAtMs: number;
+    answeredIdx: number | null;
+  } | null>(null);
+  const deliveryQuizOpenRef = useRef(false);
+  deliveryQuizOpenRef.current = Boolean(deliveryQuiz);
+
+  const pendingCoinsRef = useRef<number>(0);
+
   const driveControlsRef = useRef<{ throttle: boolean; brakeReverse: boolean }>({
     throttle: false,
     brakeReverse: false,
   });
+
+  // Motorcycle "Dar Grau" (Wheelie) state & ref
+  const [wheelieTimerSec, setWheelieTimerSec] = useState<number>(0);
+  const [wheelieHoldingUi, setWheelieHoldingUi] = useState<boolean>(false);
+  const wheeliePressedRef = useRef<boolean>(false);
 
   // Meme "Fá!" 3D visual pulse trigger
   const faBurstUntilRef = useRef<number>(0);
@@ -906,6 +789,43 @@ export function SocialPlaza3D({
     [allStudents, student.id]
   );
 
+  const top3StudentsRef = useRef(top3Students);
+  top3StudentsRef.current = top3Students;
+  const simulatedClassmatesRef = useRef(simulatedClassmates);
+  simulatedClassmatesRef.current = simulatedClassmates;
+
+  // In-place live updaters so coin/mission/ranking/cosmetic changes NEVER reset the 3D scene
+  const rebuildLocalCosmeticsRef = useRef<
+    ((
+      color: string,
+      hat: string | null,
+      jersey: string | null,
+      back: string | null,
+      aura: string | null
+    ) => void) | null
+  >(null);
+  const updateTop3TotemRef = useRef<((list: StudentProfile[]) => void) | null>(null);
+
+  useEffect(() => {
+    rebuildLocalCosmeticsRef.current?.(
+      student.avatarColor,
+      student.equippedHat,
+      student.equippedJersey ?? null,
+      student.equippedBack ?? null,
+      student.equippedAura ?? null
+    );
+  }, [
+    student.avatarColor,
+    student.equippedHat,
+    student.equippedJersey,
+    student.equippedBack,
+    student.equippedAura,
+  ]);
+
+  useEffect(() => {
+    updateTop3TotemRef.current?.(top3Students);
+  }, [top3Students]);
+
   const presenceManagerRef = useRef<PlazaPresenceManager | null>(null);
   const emoteRef = useRef<{ emote: AvatarEmote; until: number }>({ emote: null, until: 0 });
   const chatRef = useRef<{ msg: string | null; until: number }>({ msg: null, until: 0 });
@@ -927,6 +847,7 @@ export function SocialPlaza3D({
     onOpenShop,
     onOpenMultiplayer,
     onOpenMissions,
+    onOpenWheel,
     onUpdateStudent,
   });
   callbacksRef.current = {
@@ -934,6 +855,7 @@ export function SocialPlaza3D({
     onOpenShop,
     onOpenMultiplayer,
     onOpenMissions,
+    onOpenWheel,
     onUpdateStudent,
   };
 
@@ -1065,15 +987,99 @@ export function SocialPlaza3D({
     soundEngine.playTurboBoost();
   };
 
+  const flushPendingCoins = () => {
+    const deltaCoins = pendingCoinsRef.current;
+    if (deltaCoins <= 0) return;
+    pendingCoinsRef.current = 0;
+    const cur = studentRef.current;
+    callbacksRef.current.onUpdateStudent({
+      ...cur,
+      coins: cur.coins + deltaCoins,
+    });
+  };
+
+  const handleStartDelivery = (excludeId?: string) => {
+    const candidates = DELIVERY_DESTINATIONS.filter((d) => d.id !== excludeId);
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)] || DELIVERY_DESTINATIONS[0];
+    setDeliveryQuiz(null);
+    setActiveDelivery(chosen);
+    activeDeliveryRef.current = chosen;
+    setDeliveryDistMeters(null);
+    soundEngine.playCheckpoint();
+    setAuraToast(`📦 Entrega iniciada: siga a seta até ${chosen.name}!`);
+    window.setTimeout(() => setAuraToast(null), 3200);
+  };
+
+  const handleCancelDelivery = () => {
+    setActiveDelivery(null);
+    activeDeliveryRef.current = null;
+    setDeliveryDistMeters(null);
+    setDeliveryQuiz(null);
+  };
+
+  const handleAnswerDeliveryQuestion = (optionIdx: number) => {
+    if (!deliveryQuiz || deliveryQuiz.answeredIdx !== null) return;
+    const { question, dest, shownAtMs } = deliveryQuiz;
+    const isCorrect = optionIdx === question.correctIndex;
+    const responseTimeMs = Math.max(250, Date.now() - shownAtMs);
+
+    setDeliveryQuiz({ ...deliveryQuiz, answeredIdx: optionIdx });
+    setActiveDelivery(null);
+    activeDeliveryRef.current = null;
+    setDeliveryDistMeters(null);
+
+    const cur = studentRef.current;
+    const pendingBefore = pendingCoinsRef.current;
+    pendingCoinsRef.current = 0;
+
+    void logQuestionAttempt({
+      studentId: cur.id,
+      school: cur.school,
+      grade: cur.grade,
+      worldId: cur.worldId,
+      gameMode: 'plaza_delivery',
+      bnccTopic: question.topic || question.bnccCode || 'Matemática Geral',
+      isCorrect,
+      responseTimeMs,
+    });
+
+    if (isCorrect) {
+      soundEngine.playCorrect();
+      callbacksRef.current.onUpdateStudent({
+        ...cur,
+        coins: cur.coins + pendingBefore + 25,
+        xp: cur.xp + 40,
+        questionsAnswered: (cur.questionsAnswered || 0) + 1,
+        questionsCorrect: (cur.questionsCorrect || 0) + 1,
+      });
+      setAuraToast(`📦 Entrega concluída em ${dest.name}! +25 BloxCoins e +40 XP!`);
+    } else {
+      soundEngine.playSlowdownHit();
+      callbacksRef.current.onUpdateStudent({
+        ...cur,
+        coins: cur.coins + pendingBefore + 5,
+        questionsAnswered: (cur.questionsAnswered || 0) + 1,
+      });
+      setAuraToast(`📦 Entrega registrada em ${dest.name}! +5 BloxCoins de participação.`);
+    }
+    window.setTimeout(() => setAuraToast(null), 3200);
+  };
+
   const handleExitVehicle = () => {
     exitVehicleRequestRef.current = true;
     driveControlsRef.current.throttle = false;
     driveControlsRef.current.brakeReverse = false;
+    flushPendingCoins();
     soundEngine.playJump();
   };
 
   useEffect(() => {
     soundEngine.startBgm('plaza');
+    soundEngine.startPlazaAmbience();
+    return () => {
+      soundEngine.stopPlazaAmbience();
+      soundEngine.stopEngineLoop();
+    };
   }, []);
 
   useEffect(() => {
@@ -1090,13 +1096,13 @@ export function SocialPlaza3D({
       initialPortrait ? 82 : 72,
       width / height,
       0.2,
-      260
+      360
     );
     const { renderer, maxAnisotropy: maxAniso } = createPbrRenderer(container, graphicsQuality);
     const envRig = setupTropicalEnvironment(scene, renderer, {
       fogColor: 0xd8f1fe,
-      fogDensity: 0.0042,
-      skyRadius: 240,
+      fogDensity: 0.0024,
+      skyRadius: 340,
       shadowFrustum: 38,
       sunOffset: [28, 45, 24],
       hemiIntensity: 0.88,
@@ -1151,9 +1157,9 @@ export function SocialPlaza3D({
     // =========================================================================
     // 1. PISO DA PRAÇA PBR (#475569 / #334155 / #526071) + GRAMA PROCEDURAL PBR
     // =========================================================================
-    const outerGrassPbr = createTiledPbrTextures('grass', 26, 26, maxAniso);
+    const outerGrassPbr = createTiledPbrTextures('grass', 42, 28, maxAniso);
     const outerTerrain = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 260),
+      new THREE.PlaneGeometry(420, 280),
       new THREE.MeshStandardMaterial({
         map: outerGrassPbr.map,
         bumpMap: outerGrassPbr.bumpMap,
@@ -1162,7 +1168,8 @@ export function SocialPlaza3D({
       })
     );
     outerTerrain.rotation.x = -Math.PI / 2;
-    outerTerrain.position.y = -0.18;
+    // Borda norte em z = 14 - 140 = -126 para encontrar o Rio Caeté sem cobrir a água
+    outerTerrain.position.set(36, -0.18, 14);
     outerTerrain.receiveShadow = true;
     scene.add(outerTerrain);
 
@@ -1285,24 +1292,45 @@ export function SocialPlaza3D({
       }
     }
 
-    // Guarda-corpos / Muretas baixas nas bordas externas do mapa (±42.0) para nenhum veículo cair no vazio
+    // Guarda-corpos da praça com 2 grandes aberturas de 15u (Norte -> Orla do Rio Caeté, Leste -> Mirante & Rampas)
     const outerGuardMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       roughness: 0.4,
       metalness: 0.2,
     });
     const outerGuardWalls = [
-      { x: 0, z: 42.0, w: 85, h: 1.35, d: 1.0 },
-      { x: 0, z: -42.0, w: 85, h: 1.35, d: 1.0 },
-      { x: -42.0, z: 0, w: 1.0, h: 1.35, d: 85 },
-      { x: 42.0, z: 0, w: 1.0, h: 1.35, d: 85 },
+      { x: 0, z: 42.0, w: 85, h: 1.35, d: 1.0 }, // Sul fechado
+      { x: -24.75, z: -42.0, w: 34.5, h: 1.35, d: 1.0 }, // Norte esquerdo (abertura central x: -7.5..+7.5)
+      { x: 24.75, z: -42.0, w: 34.5, h: 1.35, d: 1.0 }, // Norte direito
+      { x: -42.0, z: 0, w: 1.0, h: 1.35, d: 85 }, // Oeste fechado
+      { x: 42.0, z: -24.75, w: 1.0, h: 1.35, d: 34.5 }, // Leste norte (abertura central z: -7.5..+7.5)
+      { x: 42.0, z: 24.75, w: 1.0, h: 1.35, d: 34.5 }, // Leste sul
     ];
+    // Coleção de malhas sólidas (casas, trailers, muros) para Anti-Clipping da câmera via Raycaster
+    const cameraOccluders: THREE.Object3D[] = [];
+    // Sistema modular de objetos leves empurráveis (cones, barreiras, mesas, bancos, lixeiras)
+    const knockables = new KnockablePropSystem();
+
     for (const gw of outerGuardWalls) {
       const gm = new THREE.Mesh(new THREE.BoxGeometry(gw.w, gw.h, gw.d), outerGuardMat);
       gm.position.set(gw.x, gw.h / 2, gw.z);
       scene.add(gm);
+      cameraOccluders.push(gm);
       addCollider(gw.x, gw.h / 2, gw.z, gw.w, gw.h, gw.d, true);
     }
+
+    // Expansão Urbana Explorável de Bragança (Orla do Rio Caeté, Pista de Manobras, Moedas & Entrega Expressa)
+    const expansion = buildPlazaExpansion(
+      scene,
+      maxAniso,
+      graphicsQuality,
+      addCollider,
+      knockables
+    );
+    cameraOccluders.push(...expansion.cameraOccluders);
+
+    // Playground Interativo da Praça (Trampolins, Escorregador, Gira-Gira, Mini-Quadra) + Pista de Manobras & Mini-Halfpipe
+    const playground = buildPlazaPlayground(scene, graphicsQuality, addCollider);
 
     // =========================================================================
     // 3.2. OBSTÁCULOS URBANOS NAS RUAS: LOMBADAS, CONES, SLALOM E 2 RAMPAS DE SALTO
@@ -1369,7 +1397,6 @@ export function SocialPlaza3D({
     ];
     for (const tc of trafficConeCoords) {
       const cGroup = new THREE.Group();
-      cGroup.position.set(tc.x, 0, tc.z);
       const base = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.65), coneOrangeMat);
       base.position.y = 0.04;
       const cone = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.78, 12), coneOrangeMat);
@@ -1381,7 +1408,7 @@ export function SocialPlaza3D({
       collar.position.y = 0.46;
       cGroup.add(base, cone, collar);
       scene.add(cGroup);
-      addCollider(tc.x, 0.4, tc.z, 0.65, 0.8, 0.65, true);
+      knockables.register(cGroup, tc.x, 0, tc.z, 0, 0.55, 0);
     }
 
     const slalomCoords = [
@@ -1390,9 +1417,184 @@ export function SocialPlaza3D({
     ];
     for (const sc of slalomCoords) {
       const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.75, 0.45), slalomBarrierMat);
-      bar.position.set(sc.x, 0.45, sc.z);
       scene.add(bar);
-      addCollider(sc.x, 0.45, sc.z, 2.6, 0.9, 0.5, true);
+      knockables.register(bar, sc.x, 0.45, sc.z, 0, 1.05, 0.38);
+    }
+
+    // Coordenadas definitivas da Galeria Periférica de 13 Portais (arco limpo >= 7.8m entre si, centro 100% aberto)
+    const portalDefs: {
+      id:
+        | 'obby'
+        | 'survival'
+        | 'turbo_race'
+        | 'vehicle_rally'
+        | 'multiplayer'
+        | 'penalty'
+        | 'caete_boat'
+        | 'rising_tide'
+        | 'math_runner'
+        | 'prop_hunt'
+        | 'treasure_hunt'
+        | 'battle_royale'
+        | 'shop';
+      title: string;
+      subtitle: string;
+      colorHex: string;
+      colorNum: number;
+      x: number;
+      z: number;
+    }[] = [
+      // Ala Oeste (x = -27.5, espaçamento 8.0u entre cada portal)
+      {
+        id: 'shop',
+        title: '👕 VESTIÁRIO',
+        subtitle: '19 Times & Acessórios',
+        colorHex: '#a855f7',
+        colorNum: 0xa855f7,
+        x: -27.5,
+        z: 21.5,
+      },
+      {
+        id: 'prop_hunt',
+        title: '🎭 ESCONDE-ESCONDE',
+        subtitle: 'Prop Hunt na Praça',
+        colorHex: '#c084fc',
+        colorNum: 0xc084fc,
+        x: -27.5,
+        z: 13.5,
+      },
+      {
+        id: 'treasure_hunt',
+        title: '🧭 CAÇA AO TESOURO',
+        subtitle: 'Detector & 5 Baús',
+        colorHex: '#f59e0b',
+        colorNum: 0xf59e0b,
+        x: -27.5,
+        z: 5.5,
+      },
+      {
+        id: 'rising_tide',
+        title: '🌊 A MARÉ SUBIU!',
+        subtitle: 'Sobrevivência em Ajuruteua',
+        colorHex: '#0284c7',
+        colorNum: 0x0284c7,
+        x: -27.5,
+        z: -2.5,
+      },
+      {
+        id: 'math_runner',
+        title: '⚡ CORREDOR MULTIPLICADOR',
+        subtitle: 'Multiplique sua Tropa!',
+        colorHex: '#eab308',
+        colorNum: 0xeab308,
+        x: -27.5,
+        z: -10.5,
+      },
+      {
+        id: 'battle_royale',
+        title: '🎯 BATALHA ROYALE',
+        subtitle: 'Arena Laser · 10 Jogadores',
+        colorHex: '#ef4444',
+        colorNum: 0xef4444,
+        x: -27.5,
+        z: -18.5,
+      },
+      // Ala Noroeste -> Norte Esquerda (avenida central x = 0 mantida 100% aberta para a Orla)
+      {
+        id: 'obby',
+        title: '🏔️ TORRE OBBY',
+        subtitle: 'Parkour 3D & Geometria',
+        colorHex: '#10b981',
+        colorNum: 0x10b981,
+        x: -23.0,
+        z: -26.5,
+      },
+      {
+        id: 'survival',
+        title: '🔥 SOBREVIVÊNCIA',
+        subtitle: 'Arena do Piso que Cai',
+        colorHex: '#f59e0b',
+        colorNum: 0xf59e0b,
+        x: -15.0,
+        z: -27.5,
+      },
+      {
+        id: 'turbo_race',
+        title: '⚡ CORRIDA TURBO',
+        subtitle: 'Tabuada na Orla',
+        colorHex: '#0ea5e9',
+        colorNum: 0x0ea5e9,
+        x: -7.2,
+        z: -27.5,
+      },
+      // Ala Norte Direita -> Nordeste
+      {
+        id: 'vehicle_rally',
+        title: '🏎️ RALI DE KART',
+        subtitle: 'Drift & Praia de Ajuruteua',
+        colorHex: '#facc15',
+        colorNum: 0xfacc15,
+        x: 7.2,
+        z: -27.5,
+      },
+      {
+        id: 'multiplayer',
+        title: '⚔️ MULTIPLAYER',
+        subtitle: 'Kart 6P & Duelo 1v1',
+        colorHex: '#06b6d4',
+        colorNum: 0x06b6d4,
+        x: 15.0,
+        z: -27.5,
+      },
+      {
+        id: 'penalty',
+        title: '⚽ PÊNALTIS CAETÉ',
+        subtitle: 'Estádio do Caeté',
+        colorHex: '#22c55e',
+        colorNum: 0x22c55e,
+        x: 23.0,
+        z: -26.5,
+      },
+      {
+        id: 'caete_boat',
+        title: '🚤 REGATA CAETÉ',
+        subtitle: 'Voadeira · Tabuada Lógica',
+        colorHex: '#14b8a6',
+        colorNum: 0x14b8a6,
+        x: 27.5,
+        z: -19.5,
+      },
+    ];
+
+    // Garantia arquitetônica: nenhum poste, árvore, banco, lixeira ou carrinho a menos de 5.0u de qualquer portal
+    const isClearOfPortals = (x: number, z: number, minDist = 5.2): boolean => {
+      for (const p of portalDefs) {
+        if (Math.hypot(x - p.x, z - p.z) < minDist) return false;
+      }
+      return true;
+    };
+
+    // Lixeiras urbanas leves na Praça da Bandeira (empurráveis com som e retorno em 18s)
+    const trashBodyMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.42 });
+    const trashLidMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.38 });
+    const trashBinCoords = [
+      { x: -7.2, z: -16.2 },
+      { x: 7.2, z: -16.2 },
+      { x: -7.2, z: 16.5 },
+      { x: 6.8, z: 17.5 },
+      { x: 23.8, z: 10.5 },
+      { x: -14.5, z: 24.5 },
+    ];
+    for (const tb of trashBinCoords) {
+      if (!isClearOfPortals(tb.x, tb.z, 5.2)) continue;
+      const binGroup = new THREE.Group();
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.28, 0.78, 12), trashBodyMat);
+      can.position.y = 0.39;
+      const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.12, 12), trashLidMat);
+      lid.position.y = 0.82;
+      binGroup.add(can, lid);
+      scene.add(binGroup);
+      knockables.register(binGroup, tb.x, 0, tb.z, 0, 0.48, 0);
     }
 
     // =========================================================================
@@ -1412,16 +1614,16 @@ export function SocialPlaza3D({
       currentOpacity: number;
     }[] = [];
 
+    // 4 canteiros arborizados reposicionados longe dos portais (>= 8m), do playground, da roleta e da Zona de Aura
     const triangularBedPositions = [
-      { x: -11.5, z: -9.5, rotY: Math.PI * 0.25, radius: 4.8, benchAngle: Math.PI * 0.75 },
-      { x: 11.5, z: -9.5, rotY: -Math.PI * 0.25, radius: 4.8, benchAngle: Math.PI * 0.25 },
-      { x: -12.5, z: 9.5, rotY: Math.PI * 0.75, radius: 4.8, benchAngle: -Math.PI * 0.75 },
-      { x: 12.5, z: 9.5, rotY: -Math.PI * 0.75, radius: 4.8, benchAngle: -Math.PI * 0.25 },
-      { x: -20.5, z: -1.5, rotY: Math.PI * 0.5, radius: 4.4, benchAngle: 0 },
-      { x: 20.5, z: -1.5, rotY: -Math.PI * 0.5, radius: 4.4, benchAngle: Math.PI },
+      { x: -4.8, z: -17.5, rotY: Math.PI * 0.25, radius: 3.3, benchAngle: Math.PI * 0.8 },
+      { x: 4.8, z: -17.5, rotY: -Math.PI * 0.25, radius: 3.3, benchAngle: Math.PI * 0.2 },
+      { x: 22.2, z: -13.5, rotY: -Math.PI * 0.5, radius: 3.2, benchAngle: Math.PI },
+      { x: -19.2, z: 18.2, rotY: Math.PI * 0.75, radius: 3.3, benchAngle: -Math.PI * 0.2 },
     ];
 
     triangularBedPositions.forEach((tb, idx) => {
+      if (!isClearOfPortals(tb.x, tb.z, 6.5)) return;
       const bedGroup = new THREE.Group();
       bedGroup.position.set(tb.x, 0, tb.z);
       bedGroup.rotation.y = tb.rotY;
@@ -1499,137 +1701,22 @@ export function SocialPlaza3D({
     });
 
     // =========================================================================
-    // MONUMENTO CENTRAL: BOLO DE DOIS NÍVEIS COM TRÊS MASTROS (x = 0, z = 0)
+    // MONUMENTO CENTRAL MODULAR: TRÊS MASTROS + BANDEIRA REAL DE BRAGANÇA-PA
     // =========================================================================
-    const flagpoleGroup = new THREE.Group();
-    flagpoleGroup.position.set(0, 0, 0);
-
-    const step1OrangeMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      roughness: 0.35,
-      metalness: 0.15,
-    });
-    const step2BlueMat = new THREE.MeshStandardMaterial({
-      color: 0x2563eb,
-      roughness: 0.35,
-      metalness: 0.2,
-    });
+    const flagRig = buildFlagpoleMonument(curbWhiteMat);
+    scene.add(flagRig.group);
+    const wheelTotem = buildPlazaWheelTotem(scene, addCollider);
     const whitePoleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.25,
       metalness: 0.35,
     });
 
-    const baseStep1 = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 3.2, 0.41, 32),
-      step1OrangeMat
-    );
-    baseStep1.position.y = 0.205;
-    baseStep1.receiveShadow = true;
-
-    const baseStep1Rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.26, 3.26, 0.06, 32),
-      curbWhiteMat
-    );
-    baseStep1Rim.position.y = 0.42;
-    baseStep1Rim.receiveShadow = true;
-
-    const baseStep2 = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.1, 2.1, 0.41, 32),
-      step2BlueMat
-    );
-    baseStep2.position.y = 0.655;
-    baseStep2.receiveShadow = true;
-
-    const baseStep2Rim = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.16, 2.16, 0.06, 32),
-      curbWhiteMat
-    );
-    baseStep2Rim.position.y = 0.87;
-    baseStep2Rim.receiveShadow = true;
-
-    const finialGoldMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      emissive: 0xca8a04,
-      emissiveIntensity: 0.7,
-      metalness: 0.8,
-      roughness: 0.2,
-    });
-
-    const centerMast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.16, 7.5, 14),
-      whitePoleMat
-    );
-    centerMast.position.set(0, 0.9 + 3.75, 0);
-    const centerFinial = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 12), finialGoldMat);
-    centerFinial.position.set(0, 0.9 + 7.58, 0);
-
-    const leftMast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.14, 6.5, 14),
-      whitePoleMat
-    );
-    leftMast.position.set(-1.15, 0.9 + 3.25, 0);
-    const leftFinial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), finialGoldMat);
-    leftFinial.position.set(-1.15, 0.9 + 6.58, 0);
-
-    const rightMast = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.14, 6.5, 14),
-      whitePoleMat
-    );
-    rightMast.position.set(1.15, 0.9 + 3.25, 0);
-    const rightFinial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), finialGoldMat);
-    rightFinial.position.set(1.15, 0.9 + 6.58, 0);
-
-    // 1. Mastro Central: Bandeira do Brasil
-    const brazilFlagGeo = new THREE.PlaneGeometry(2.2, 1.38, 14, 8);
-    const brazilFlagMat = new THREE.MeshStandardMaterial({
-      map: createBrazilFlagTexture(),
-      roughness: 0.4,
-      side: THREE.DoubleSide,
-    });
-    const brazilFlagMesh = new THREE.Mesh(brazilFlagGeo, brazilFlagMat);
-    brazilFlagMesh.position.set(1.12, 0.9 + 6.72, 0);
-
-    // 2. Mastro Esquerdo: Bandeira do Pará
-    const paraFlagGeo = new THREE.PlaneGeometry(2.0, 1.25, 14, 8);
-    const paraFlagMat = new THREE.MeshStandardMaterial({
-      map: createParaFlagTexture(),
-      roughness: 0.4,
-      side: THREE.DoubleSide,
-    });
-    const paraFlagMesh = new THREE.Mesh(paraFlagGeo, paraFlagMat);
-    paraFlagMesh.position.set(-1.15 - 1.02, 0.9 + 5.75, 0);
-
-    // 3. Mastro Direito: Bandeira Oficial de Bragança-PA (Azul Royal e Branco com Brasão Municipal)
-    const bragancaFlagGeo = new THREE.PlaneGeometry(2.0, 1.25, 14, 8);
-    const bragancaFlagMat = new THREE.MeshStandardMaterial({
-      map: createBragancaFlagTexture(),
-      roughness: 0.4,
-      side: THREE.DoubleSide,
-    });
-    const bragancaFlagMesh = new THREE.Mesh(bragancaFlagGeo, bragancaFlagMat);
-    bragancaFlagMesh.position.set(1.15 + 1.02, 0.9 + 5.75, 0);
-
-    flagpoleGroup.add(
-      baseStep1,
-      baseStep1Rim,
-      baseStep2,
-      baseStep2Rim,
-      centerMast,
-      centerFinial,
-      leftMast,
-      leftFinial,
-      rightMast,
-      rightFinial,
-      brazilFlagMesh,
-      paraFlagMesh,
-      bragancaFlagMesh
-    );
-    scene.add(flagpoleGroup);
-
-    addCollider(0, 0.225, 0, 5.6, 0.45, 5.6, true);
-    addCollider(0, 0.675, 0, 3.7, 0.45, 3.7, true);
-    addCollider(0, 2.5, 0, 2.5, 3.2, 0.5, true);
+    // Degraus escalonados do Pedestal Monumental (11m × 6.5m) subíveis com Auto-Step + mastros centrais
+    addCollider(0, 0.19, 0, 11.0, 0.38, 6.5, true);
+    addCollider(0, 0.57, 0, 9.2, 0.38, 5.1, true);
+    addCollider(0, 0.97, 0, 7.6, 0.42, 3.8, true);
+    addCollider(0, 2.8, 0, 6.8, 3.2, 1.1, true);
 
     // =========================================================================
     // PLACA INICIAL LARGA SEM TEXTO CORTADO (width: 14, height: 2.6, 1024x256 px)
@@ -1672,17 +1759,17 @@ export function SocialPlaza3D({
       emissiveIntensity: 1.1,
     });
     const lampCoords = [
-      { x: -11.0, z: -15.5 },
-      { x: 11.0, z: -15.5 },
-      { x: -11.0, z: -3.5 },
-      { x: 11.0, z: -3.5 },
-      { x: -10.5, z: 14.5 },
-      { x: 10.5, z: 14.5 },
-      { x: -17.5, z: 18.0 },
-      { x: 17.5, z: 18.0 },
+      { x: -8.5, z: -15.5 },
+      { x: 8.5, z: -15.5 },
+      { x: -6.2, z: -5.5 },
+      { x: 6.2, z: -5.5 },
+      { x: -8.5, z: 13.5 },
+      { x: 6.5, z: 13.5 },
+      { x: -15.5, z: 22.0 },
+      { x: 12.5, z: 22.5 },
     ];
     for (const lc of lampCoords) {
-      if (!canPlaceProp(lc.x, lc.z, 0.7)) continue;
+      if (!canPlaceProp(lc.x, lc.z, 0.7) || !isClearOfPortals(lc.x, lc.z, 5.2)) continue;
       registerProp(lc.x, lc.z, 0.7);
       const lamp = new THREE.Group();
       lamp.position.set(lc.x, 0, lc.z);
@@ -1744,7 +1831,7 @@ export function SocialPlaza3D({
     }[] = [
       {
         x: 28.2,
-        z: -11.5,
+        z: -6.5,
         rotY: -Math.PI / 2,
         title: 'AÇAÍ & LANCHES',
         subtitle: 'Sabor Bragantino Na Hora',
@@ -1753,18 +1840,6 @@ export function SocialPlaza3D({
         stripeA: '#2563eb',
         stripeB: '#ffffff',
         signColor: '#38bdf8',
-      },
-      {
-        x: 28.2,
-        z: 11.5,
-        rotY: -Math.PI / 2,
-        title: 'PASTEL & CALDO',
-        subtitle: 'Pastel Quentinho da Praça',
-        bodyTopHex: 0xfef08a,
-        bodyBotHex: 0xdc2626,
-        stripeA: '#dc2626',
-        stripeB: '#facc15',
-        signColor: '#facc15',
       },
       {
         x: -18.5,
@@ -1779,7 +1854,7 @@ export function SocialPlaza3D({
         signColor: '#4ade80',
       },
       {
-        x: 18.5,
+        x: 14.5,
         z: 28.2,
         rotY: Math.PI,
         title: 'LANCHES BRAGANÇA',
@@ -1874,6 +1949,7 @@ export function SocialPlaza3D({
         trSignMesh
       );
       scene.add(trGroup);
+      cameraOccluders.push(lowerBody, upperBody, roofCap);
 
       const isRotated90 = Math.abs(Math.sin(td.rotY)) > 0.7;
       addCollider(
@@ -1901,7 +1977,7 @@ export function SocialPlaza3D({
     const stoolRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.45 });
     const stoolBlueMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.45 });
 
-    // Coordenadas nas calçadas periféricas longe de qualquer árvore (> 8 unidades de distância de qualquer canteiro)
+    // Carrinhos de Lanche na Praça de Alimentação Sul/Leste (alinhados com os Bots Vendedores e >= 15u de qualquer portal)
     const snackCartCoords: {
       x: number;
       z: number;
@@ -1909,16 +1985,14 @@ export function SocialPlaza3D({
       tableDx: number;
       tableDz: number;
     }[] = [
-      { x: 26.8, z: -21.5, useRedYellow: true, tableDx: -3.2, tableDz: 0 },
-      { x: 26.8, z: 21.5, useRedYellow: false, tableDx: -3.2, tableDz: 0 },
-      { x: -26.8, z: -21.5, useRedYellow: true, tableDx: 3.2, tableDz: 0 },
-      { x: -26.8, z: -11.5, useRedYellow: false, tableDx: 3.2, tableDz: 0 },
-      { x: -10.5, z: 27.5, useRedYellow: true, tableDx: 0, tableDz: -3.1 },
-      { x: 10.5, z: 27.5, useRedYellow: false, tableDx: 0, tableDz: -3.1 },
+      { x: 26.8, z: 13.5, useRedYellow: true, tableDx: -3.2, tableDz: 0 },
+      { x: -10.5, z: 27.5, useRedYellow: true, tableDx: 0, tableDz: -3.0 },
+      { x: -3.5, z: 27.5, useRedYellow: false, tableDx: 0, tableDz: -3.0 },
+      { x: 3.5, z: 27.5, useRedYellow: true, tableDx: 0, tableDz: -3.0 },
     ];
 
     snackCartCoords.forEach((sc) => {
-      if (!canPlaceProp(sc.x, sc.z, 1.4)) return;
+      if (!canPlaceProp(sc.x, sc.z, 1.4) || !isClearOfPortals(sc.x, sc.z, 5.2)) return;
       registerProp(sc.x, sc.z, 1.4);
 
       const cartGroup = new THREE.Group();
@@ -1983,98 +2057,52 @@ export function SocialPlaza3D({
       cartGroup.add(cartBase, cartTray, displayCase, handleBar, umbrellaPole, umbrellaCanopy);
       addCollider(sc.x, 1.5, sc.z, 2.1, 3.0, 1.5, true);
 
-      // Conjunto de Mesa e Cadeiras (radius: 2.2) validado contra placedProps
+      // Conjunto de Mesa e Cadeiras leves (empurráveis ao encostar/atropelar — nunca travam veículos!)
       const tx = sc.x + sc.tableDx;
       const tz = sc.z + sc.tableDz;
       if (canPlaceProp(tx, tz, 2.2)) {
         registerProp(tx, tz, 2.2);
+        const tableGroup = new THREE.Group();
         const tableTop = new THREE.Mesh(
           new THREE.CylinderGeometry(0.78, 0.78, 0.08, 14),
           tablePlasticMat
         );
-        tableTop.position.set(sc.tableDx, 0.76, sc.tableDz);
+        tableTop.position.y = 0.76;
         const tableLeg = new THREE.Mesh(
           new THREE.CylinderGeometry(0.08, 0.16, 0.76, 10),
           whitePoleMat
         );
-        tableLeg.position.set(sc.tableDx, 0.38, sc.tableDz);
+        tableLeg.position.y = 0.38;
+        tableGroup.add(tableTop, tableLeg);
+        scene.add(tableGroup);
+        knockables.register(tableGroup, tx, 0, tz, 0, 0.78, 0);
 
         const stoolMat = sc.useRedYellow ? stoolRedMat : stoolBlueMat;
         const stool1 = new THREE.Mesh(
           new THREE.CylinderGeometry(0.28, 0.32, 0.44, 12),
           stoolMat
         );
-        stool1.position.set(sc.tableDx - 0.88, 0.22, sc.tableDz);
+        scene.add(stool1);
+        knockables.register(stool1, tx - 0.88, 0.22, tz, 0, 0.42, 0.22);
+
         const stool2 = new THREE.Mesh(
           new THREE.CylinderGeometry(0.28, 0.32, 0.44, 12),
           stoolMat
         );
-        stool2.position.set(sc.tableDx + 0.88, 0.22, sc.tableDz);
-
-        cartGroup.add(tableTop, tableLeg, stool1, stool2);
-        addCollider(tx, 0.4, tz, 2.1, 0.8, 1.5, true);
+        scene.add(stool2);
+        knockables.register(stool2, tx + 0.88, 0.22, tz, 0, 0.42, 0.22);
       }
 
       scene.add(cartGroup);
     });
 
-    // Escadas e Mirante Elevado (Left Side of Plaza: x = -24.5, z = 11.5)
-    const terraceGroup = new THREE.Group();
-    const stepMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.35,
-      metalness: 0.2,
-    });
-    const platformMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.4,
-      metalness: 0.2,
-    });
-
-    const numSteps = 5;
-    const stepH = 0.4;
-    const stepDepth = 1.1;
-    const stepWidth = 4.6;
-    const stairStartX = -24.5;
-    const stairBaseZ = 15.5;
-
-    for (let s = 0; s < numSteps; s++) {
-      const topY = (s + 1) * stepH;
-      const sz = stairBaseZ - s * stepDepth;
-      const stepMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(stepWidth, topY, stepDepth),
-        s % 2 === 0 ? stepMat : platformMat
-      );
-      stepMesh.position.set(stairStartX, topY / 2, sz);
-      stepMesh.castShadow = !isSoftwareGl;
-      stepMesh.receiveShadow = true;
-      terraceGroup.add(stepMesh);
-      addCollider(stairStartX, topY / 2, sz, stepWidth, topY, stepDepth, true);
-    }
-
-    const deckH = numSteps * stepH;
-    const deckW = 5.6;
-    const deckD = 6.5;
-    const deckZ = stairBaseZ - numSteps * stepDepth - deckD / 2 + 0.55;
-    const deckMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(deckW, deckH, deckD),
-      platformMat
-    );
-    deckMesh.position.set(stairStartX, deckH / 2, deckZ);
-    deckMesh.castShadow = !isSoftwareGl;
-    deckMesh.receiveShadow = true;
-    terraceGroup.add(deckMesh);
-    addCollider(stairStartX, deckH / 2, deckZ, deckW, deckH, deckD, true);
-    scene.add(terraceGroup);
-
-    // Totem 3D de Ranking (Top 3 da Turma) at x = -18, z = -15
+    // Totem 3D de Ranking (Top 3 da Turma) em posição aberta voltado para o centro/spawn
     const totemGroup = new THREE.Group();
-    totemGroup.position.set(-18, 0, -15);
-    const totemTex = createTop3TotemTexture(top3Students);
-    const totemBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(4.8, 4.8, 0.5),
-      new THREE.MeshStandardMaterial({ map: totemTex, roughness: 0.3 })
-    );
+    totemGroup.position.set(-11.5, 0, 17.5);
+    totemGroup.lookAt(0, 0, 9);
+    const totemTex = createTop3TotemTexture(top3StudentsRef.current);
+    const totemBoardMat = new THREE.MeshStandardMaterial({ map: totemTex, roughness: 0.3 });
+    const totemBoard = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.8, 0.5), totemBoardMat);
     totemBoard.position.y = 3.2;
     const totemBase = new THREE.Mesh(
       new THREE.BoxGeometry(5.4, 0.9, 1.4),
@@ -2083,15 +2111,25 @@ export function SocialPlaza3D({
     totemBase.position.y = 0.45;
     totemGroup.add(totemBase, totemBoard);
     scene.add(totemGroup);
-    addCollider(-18, 2.5, -15, 5.4, 5.0, 1.4, true);
+    cameraOccluders.push(totemBoard);
+    addCollider(-11.5, 2.5, 17.5, 4.4, 5.0, 2.6, true);
 
-    // Plataforma Círculo de Energia ("Zona de Farmar Aura") at x = 18, z = -15
-    const AURA_ZONE_X = 18;
-    const AURA_ZONE_Z = -15;
-    const AURA_ZONE_RADIUS = 3.5;
+    updateTop3TotemRef.current = (list: StudentProfile[]) => {
+      const nextTex = createTop3TotemTexture(list);
+      const prevTex = totemBoardMat.map;
+      totemBoardMat.map = nextTex;
+      totemBoardMat.needsUpdate = true;
+      prevTex?.dispose();
+    };
+
+    // Plataforma Círculo de Energia ("Zona de Farmar Aura") no quadrante Sudeste (livre de portais)
+    const AURA_ZONE_X = 20.5;
+    const AURA_ZONE_Z = 20.5;
+    const AURA_ZONE_RADIUS = 3.6;
 
     const auraZoneGroup = new THREE.Group();
     auraZoneGroup.position.set(AURA_ZONE_X, 0, AURA_ZONE_Z);
+    auraZoneGroup.lookAt(0, 0, 0);
 
     const auraPadBase = new THREE.Mesh(
       new THREE.CylinderGeometry(AURA_ZONE_RADIUS, AURA_ZONE_RADIUS + 0.35, 0.24, 32),
@@ -2125,115 +2163,37 @@ export function SocialPlaza3D({
     auraInnerRing.rotation.x = Math.PI / 2;
     auraInnerRing.position.y = 0.28;
 
+    // Arco decorativo luminoso enquadrando a Zona de Farmar Aura
+    const auraArchMesh = new THREE.Mesh(
+      new THREE.TorusGeometry(AURA_ZONE_RADIUS - 0.2, 0.14, 12, 36, Math.PI),
+      new THREE.MeshStandardMaterial({
+        color: 0x00f5d4,
+        emissive: 0x06b6d4,
+        emissiveIntensity: 1.25,
+        roughness: 0.25,
+        metalness: 0.6,
+      })
+    );
+    auraArchMesh.position.set(0, 0.25, -0.35);
+
     const auraSignTex = createPortalSignTexture(
-      '⚡ ZONA DE FARMAR AURA',
-      'Suba aqui: +Aura e +2 Coins / 10s',
+      '✨ ZONA DE FARMAR AURA',
+      'Fique no círculo: +Aura e +2 Coins / 10s',
       '#00f5d4'
     );
     const auraSignBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(5.2, 1.6, 0.22),
-      new THREE.MeshStandardMaterial({ map: auraSignTex, roughness: 0.25 })
+      new THREE.BoxGeometry(5.6, 1.65, 0.24),
+      new THREE.MeshStandardMaterial({ map: auraSignTex, roughness: 0.24 })
     );
-    auraSignBoard.position.set(0, 4.4, 0);
+    auraSignBoard.position.set(0, 4.75, -0.2);
+    auraSignBoard.rotation.x = THREE.MathUtils.degToRad(10);
 
-    auraZoneGroup.add(auraPadBase, auraOuterRing, auraInnerRing, auraSignBoard);
+    auraZoneGroup.add(auraPadBase, auraOuterRing, auraInnerRing, auraArchMesh, auraSignBoard);
     scene.add(auraZoneGroup);
 
     // =========================================================================
-    // 8 PORTAIS TECNOLÓGICOS ALINHADOS (SEM TRILHA/TAPETE NO CHÃO)
+    // GALERIA PERIFÉRICA DE 13 PORTAIS TECNOLÓGICOS (TODOS VIRADOS PARA O CENTRO)
     // =========================================================================
-    const PORTAL_Z = -26.5;
-    const portalDefs: {
-      id:
-        | 'obby'
-        | 'survival'
-        | 'turbo_race'
-        | 'vehicle_rally'
-        | 'multiplayer'
-        | 'penalty'
-        | 'caete_boat'
-        | 'shop';
-      title: string;
-      subtitle: string;
-      colorHex: string;
-      colorNum: number;
-      x: number;
-      z: number;
-    }[] = [
-      {
-        id: 'obby',
-        title: '🏔️ TORRE OBBY',
-        subtitle: 'Parkour 3D & Geometria',
-        colorHex: '#10b981',
-        colorNum: 0x10b981,
-        x: -22.4,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'survival',
-        title: '🔥 SOBREVIVÊNCIA',
-        subtitle: 'Arena do Piso que Cai',
-        colorHex: '#f59e0b',
-        colorNum: 0xf59e0b,
-        x: -16.0,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'turbo_race',
-        title: '⚡ CORRIDA TURBO',
-        subtitle: 'Tabuada na Orla',
-        colorHex: '#0ea5e9',
-        colorNum: 0x0ea5e9,
-        x: -9.6,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'vehicle_rally',
-        title: '🏎️ RALI DE KART',
-        subtitle: 'Drift & Praia de Ajuruteua',
-        colorHex: '#facc15',
-        colorNum: 0xfacc15,
-        x: -3.2,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'multiplayer',
-        title: '⚔️ MULTIPLAYER',
-        subtitle: 'Kart 6P & Duelo 1v1',
-        colorHex: '#06b6d4',
-        colorNum: 0x06b6d4,
-        x: 3.2,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'penalty',
-        title: '⚽ PÊNALTIS CAETÉ',
-        subtitle: 'Estádio do Caeté',
-        colorHex: '#22c55e',
-        colorNum: 0x22c55e,
-        x: 9.6,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'caete_boat',
-        title: '🚤 REGATA CAETÉ',
-        subtitle: 'Voadeira · Tabuada Lógica',
-        colorHex: '#14b8a6',
-        colorNum: 0x14b8a6,
-        x: 16.0,
-        z: PORTAL_Z,
-      },
-      {
-        id: 'shop',
-        title: '👕 VESTIÁRIO',
-        subtitle: '19 Times & Acessórios',
-        colorHex: '#a855f7',
-        colorNum: 0xa855f7,
-        x: 22.4,
-        z: PORTAL_Z,
-      },
-    ];
-
     interface TechPortalAnim {
       outerRing: THREE.Mesh;
       innerRing: THREE.Mesh;
@@ -2250,6 +2210,8 @@ export function SocialPlaza3D({
     for (const p of portalDefs) {
       const pGroup = new THREE.Group();
       pGroup.position.set(p.x, 0, p.z);
+      // Orientação rigorosa: a face frontal (+Z) e a placa do portal sempre apontam para o centro da Praça (0, 0, 0)
+      pGroup.lookAt(0, 0, 0);
 
       const techPad = new THREE.Mesh(
         new THREE.CylinderGeometry(2.15, 2.45, 0.24, 24),
@@ -2380,13 +2342,16 @@ export function SocialPlaza3D({
       bayGroup.add(bayBorder);
       scene.add(bayGroup);
 
+      const initStudent = studentRef.current;
       const kartRig = createKartRig(
-        student.avatarColor,
-        student.equippedHat,
-        student.equippedJersey,
+        initStudent.avatarColor,
+        initStudent.equippedHat,
+        initStudent.equippedJersey,
         vDef.style,
         vDef.primaryHex,
-        vDef.secondaryHex
+        vDef.secondaryHex,
+        initStudent.equippedBack ?? null,
+        initStudent.equippedAura ?? null
       );
       // Enquanto estacionado sem motorista, ocultamos o avatar sentado no banco
       kartRig.driverRig.root.visible = false;
@@ -2405,6 +2370,22 @@ export function SocialPlaza3D({
         velY: 0,
       });
     }
+
+    // Bots Vendedores Animados atrás dos carrinhos da Praça e do Quiosque da Orla
+    const vendors = buildPlazaVendors(scene);
+
+    // Pool leve de faíscas do escapamento ao dar grau de moto (> 26°)
+    const wheelieSparkPool = new ParticlePool(64, graphicsQuality);
+    scene.add(wheelieSparkPool.mesh);
+
+    // Estado interno do "Dar Grau" (Wheelie) da moto
+    let wheelieAngleDeg = 0;
+    let motoLeanRad = 0;
+    let wheelieHoldSec = 0;
+    let wasWheelieActive = false;
+    let lastWheelieRewardMs = -99999;
+    let lastWheelieHudSec = 0;
+    let sparkSpawnAccum = 0;
 
     // Nuvens 3D no Céu
     const clouds: { group: THREE.Group; speed: number }[] = [];
@@ -2430,12 +2411,58 @@ export function SocialPlaza3D({
     }
 
     // Build Local Player Avatar Rig + Overhead Billboard + Speech Bubble + Meme "Fá!" Shockwave Ring
-    const localRig: AvatarRig = createAvatarRig(
-      student.avatarColor,
-      student.equippedHat,
-      student.equippedJersey
+    const startStudent = studentRef.current;
+    let localRig: AvatarRig = createAvatarRig(
+      startStudent.avatarColor,
+      startStudent.equippedHat,
+      startStudent.equippedJersey,
+      startStudent.equippedBack ?? null,
+      startStudent.equippedAura ?? null
     );
     scene.add(localRig.root);
+
+    // Troca cor/chapéu/fantasia/costas/aura em tempo real sem destruir ou resetar a cena 3D
+    rebuildLocalCosmeticsRef.current = (color, hat, jersey, back, aura) => {
+      const prevPos = localRig.root.position.clone();
+      const prevRotY = localRig.root.rotation.y;
+      const prevVis = localRig.root.visible;
+      scene.remove(localRig.root);
+      const nextLocal = createAvatarRig(color, hat, jersey, back, aura);
+      nextLocal.root.position.copy(prevPos);
+      nextLocal.root.rotation.y = prevRotY;
+      nextLocal.root.visible = prevVis;
+      scene.add(nextLocal.root);
+      localRig = nextLocal;
+
+      vehicleEntities.forEach((ve) => {
+        const prevDriver = ve.kartRig.driverRig;
+        const parent = prevDriver.root.parent;
+        if (!parent) return;
+        const dPos = prevDriver.root.position.clone();
+        const dRot = prevDriver.root.rotation.clone();
+        const dScale = prevDriver.root.scale.clone();
+        const dVis = prevDriver.root.visible;
+        const lArmRot = prevDriver.leftArmPivot.rotation.clone();
+        const rArmRot = prevDriver.rightArmPivot.rotation.clone();
+        const lLegRot = prevDriver.leftLegPivot.rotation.clone();
+        const rLegRot = prevDriver.rightLegPivot.rotation.clone();
+        const bodyRot = prevDriver.bodyGroup.rotation.clone();
+
+        parent.remove(prevDriver.root);
+        const nextDriver = createAvatarRig(color, hat, jersey, back, aura);
+        nextDriver.root.position.copy(dPos);
+        nextDriver.root.rotation.copy(dRot);
+        nextDriver.root.scale.copy(dScale);
+        nextDriver.root.visible = dVis;
+        nextDriver.leftArmPivot.rotation.copy(lArmRot);
+        nextDriver.rightArmPivot.rotation.copy(rArmRot);
+        nextDriver.leftLegPivot.rotation.copy(lLegRot);
+        nextDriver.rightLegPivot.rotation.copy(rLegRot);
+        nextDriver.bodyGroup.rotation.copy(bodyRot);
+        parent.add(nextDriver.root);
+        ve.kartRig.driverRig = nextDriver;
+      });
+    };
 
     // Anel de Pulso Dourado/Vermelho para o Meme "Fá! 🎺💥"
     const faShockwaveRing = new THREE.Mesh(
@@ -2504,11 +2531,18 @@ export function SocialPlaza3D({
     }
     const peerEntities = new Map<string, PeerEntity>();
 
-    simulatedClassmates.forEach((mate, idx) => {
+    const initialClassmates = simulatedClassmatesRef.current;
+    initialClassmates.forEach((mate, idx) => {
       const jersey = mate.equippedJersey || CLASSMATE_JERSEYS[idx % CLASSMATE_JERSEYS.length];
-      const rig = createAvatarRig(mate.avatarColor, mate.equippedHat, jersey);
+      const rig = createAvatarRig(
+        mate.avatarColor,
+        mate.equippedHat,
+        jersey,
+        mate.equippedBack ?? null,
+        mate.equippedAura ?? null
+      );
       const isSimFarming = idx === 0;
-      const angle = ((idx + 1) / simulatedClassmates.length) * Math.PI * 2;
+      const angle = ((idx + 1) / initialClassmates.length) * Math.PI * 2;
       const bx = isSimFarming ? AURA_ZONE_X - 1.4 : Math.cos(angle) * 7.5;
       const bz = isSimFarming ? AURA_ZONE_Z + 0.8 : Math.sin(angle) * 5.5 + 5.5;
       rig.root.position.set(bx, 0, bz);
@@ -2631,6 +2665,14 @@ export function SocialPlaza3D({
     let camPointerId: number | null = null;
     let lastCamX = 0;
     let lastCamY = 0;
+    let lastManualCamDragMs = 0;
+
+    // Reusable anti-clipping Raycaster & vectors (zero per-frame allocations)
+    const camRaycaster = new THREE.Raycaster();
+    const camOrigin = new THREE.Vector3();
+    const camDir = new THREE.Vector3();
+    const wrapAngleDiff = (target: number, current: number) =>
+      Math.atan2(Math.sin(target - current), Math.cos(target - current));
 
     const onKeyDown = (e: KeyboardEvent) => keys.add(e.code);
     const onKeyUp = (e: KeyboardEvent) => keys.delete(e.code);
@@ -2647,6 +2689,9 @@ export function SocialPlaza3D({
       const dy = e.clientY - lastCamY;
       lastCamX = e.clientX;
       lastCamY = e.clientY;
+      if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+        lastManualCamDragMs = performance.now();
+      }
       cameraYawTargetRef.current -= dx * 0.0065;
       cameraPitchOffset = THREE.MathUtils.clamp(cameraPitchOffset + dy * 0.004, -0.24, 0.45);
     };
@@ -2654,6 +2699,7 @@ export function SocialPlaza3D({
       if (e.pointerId === camPointerId) {
         draggingCam = false;
         camPointerId = null;
+        lastManualCamDragMs = performance.now();
       }
     };
 
@@ -2703,29 +2749,8 @@ export function SocialPlaza3D({
       const elapsed = clock.getElapsedTime();
       const now = Date.now();
 
-      // 1. Animate 3 Flagpoles Wave (Bandeira do Brasil, Bandeira do Pará & Bandeira Oficial de Bragança-PA)
-      const waveFlagGeometry = (
-        geo: THREE.PlaneGeometry,
-        phaseOffset: number,
-        dir: number,
-        halfWidth: number
-      ) => {
-        const posAttr = geo.attributes.position as THREE.BufferAttribute;
-        for (let i = 0; i < posAttr.count; i++) {
-          const vx = posAttr.getX(i);
-          const vy = posAttr.getY(i);
-          const distFromMast = Math.max(0, (vx * dir + halfWidth) / (halfWidth * 2));
-          const waveZ =
-            Math.sin(elapsed * 5.2 - distFromMast * 4.5 + phaseOffset + vy * 0.6) *
-            0.24 *
-            distFromMast;
-          posAttr.setZ(i, waveZ);
-        }
-        posAttr.needsUpdate = true;
-      };
-      waveFlagGeometry(brazilFlagGeo, 0, 1, 1.1);
-      waveFlagGeometry(paraFlagGeo, 1.5, -1, 1.0);
-      waveFlagGeometry(bragancaFlagGeo, 3.0, 1, 1.0);
+      // 1. Animate 3 Flagpoles Wave (Brasil, Pará e Bragança-PA)
+      flagRig.animate(elapsed);
 
       // Animate Technological Hologram Portals
       techPortals.forEach((tp, pIdx) => {
@@ -2788,6 +2813,14 @@ export function SocialPlaza3D({
           pos.y = veh.y;
           pos.z = veh.z;
           cameraYawTargetRef.current = veh.rotY;
+          wheelieAngleDeg = 0;
+          motoLeanRad = 0;
+          wheelieHoldSec = 0;
+          wasWheelieActive = false;
+          wheeliePressedRef.current = false;
+          setWheelieHoldingUi(false);
+          setWheelieTimerSec(0);
+          soundEngine.startEngineLoop(isMotorcycleStyle(veh.def.style) ? 'moto' : 'car');
         }
       }
 
@@ -2797,11 +2830,19 @@ export function SocialPlaza3D({
         if (activeVeh) {
           activeVeh.speed = 0;
           activeVeh.kartRig.driverRig.root.visible = false;
-          animateKartRig(activeVeh.kartRig, 0, 0, false, 0, elapsed, delta);
+          animateKartRig(activeVeh.kartRig, 0, 0, false, 0, elapsed, delta, 0, 0);
           pos.x = activeVeh.x + Math.cos(activeVeh.rotY) * 2.2;
           pos.y = 0.1;
           pos.z = activeVeh.z - Math.sin(activeVeh.rotY) * 2.2;
         }
+        wheelieAngleDeg = 0;
+        motoLeanRad = 0;
+        wheelieHoldSec = 0;
+        wasWheelieActive = false;
+        wheeliePressedRef.current = false;
+        setWheelieHoldingUi(false);
+        setWheelieTimerSec(0);
+        soundEngine.stopEngineLoop();
         drivingVehicleIdRef.current = null;
         setDrivingVehicleId(null);
         localRig.root.visible = true;
@@ -2823,18 +2864,23 @@ export function SocialPlaza3D({
 
       if (activeVehicle) {
         // =====================================================================
-        // MODO DIREÇÃO DE VEÍCULO AO REDOR DA PRAÇA
+        // MODO DIREÇÃO DE CARRO / MOTO (+ MECÂNICA "DAR GRAU") EM BRAGANÇA
         // =====================================================================
-        const steer = THREE.MathUtils.clamp(inputX, -1, 1);
-        const throttle = THREE.MathUtils.clamp(inputY, -1, 1);
-        const MAX_SPEED = 18.5;
-        const REVERSE_MAX = -8.5;
+        const isMoto = isMotorcycleStyle(activeVehicle.def.style);
+        const modalPaused = deliveryQuizOpenRef.current;
+        const steer = modalPaused ? 0 : THREE.MathUtils.clamp(inputX, -1, 1);
+        const throttle = modalPaused ? 0 : THREE.MathUtils.clamp(inputY, -1, 1);
+        const MAX_SPEED = isMoto ? 24.5 : 20.5;
+        const REVERSE_MAX = isMoto ? -7.5 : -9.0;
+        const accelDamp = isMoto ? 5.6 : 4.5;
 
-        if (throttle > 0.05) {
+        if (modalPaused) {
+          activeVehicle.speed = THREE.MathUtils.damp(activeVehicle.speed, 0, 10, delta);
+        } else if (throttle > 0.05) {
           activeVehicle.speed = THREE.MathUtils.damp(
             activeVehicle.speed,
             MAX_SPEED * throttle,
-            4.5,
+            accelDamp,
             delta
           );
         } else if (throttle < -0.05) {
@@ -2850,29 +2896,32 @@ export function SocialPlaza3D({
 
         if (Math.abs(activeVehicle.speed) > 0.4) {
           const turnDir = activeVehicle.speed >= 0 ? 1 : -1;
-          activeVehicle.rotY -= steer * 2.1 * turnDir * delta;
-          soundEngine.playKartEngine(Math.abs(activeVehicle.speed) / MAX_SPEED, throttle > 0.7);
+          const steerRate = isMoto ? 2.45 : 2.1;
+          activeVehicle.rotY -= steer * steerRate * turnDir * delta;
         }
 
-        // Kart faces -Z in local space
+        // Kart / Moto faces -Z in local space
         const forwardX = -Math.sin(activeVehicle.rotY);
         const forwardZ = -Math.cos(activeVehicle.rotY);
         let nextX = activeVehicle.x + forwardX * activeVehicle.speed * delta;
         let nextZ = activeVehicle.z + forwardZ * activeVehicle.speed * delta;
 
-        // Mantém o veículo dentro dos limites seguros do mapa (±40.2)
-        nextX = THREE.MathUtils.clamp(nextX, -40.2, 40.2);
-        nextZ = THREE.MathUtils.clamp(nextZ, -40.2, 40.2);
+        // Mantém o veículo dentro dos limites expandidos da cidade de Bragança
+        nextX = THREE.MathUtils.clamp(nextX, EXPANDED_MAP_BOUNDS.minX, EXPANDED_MAP_BOUNDS.maxX);
+        nextZ = THREE.MathUtils.clamp(nextZ, EXPANDED_MAP_BOUNDS.minZ, EXPANDED_MAP_BOUNDS.maxZ);
 
         // Colisão simples do veículo com obstáculos altos (h > 0.5)
+        let collided = false;
+        const hitHalf = isMoto ? 0.78 : 1.1;
         for (const c of plazaColliders) {
           if (c.h <= 0.5) continue;
-          const overlapX = nextX + 1.1 > c.x - c.w / 2 && nextX - 1.1 < c.x + c.w / 2;
-          const overlapZ = nextZ + 1.1 > c.z - c.d / 2 && nextZ - 1.1 < c.z + c.d / 2;
+          const overlapX = nextX + hitHalf > c.x - c.w / 2 && nextX - hitHalf < c.x + c.w / 2;
+          const overlapZ = nextZ + hitHalf > c.z - c.d / 2 && nextZ - hitHalf < c.z + c.d / 2;
           if (overlapX && overlapZ) {
             activeVehicle.speed *= -0.35;
             nextX = activeVehicle.x;
             nextZ = activeVehicle.z;
+            collided = true;
             break;
           }
         }
@@ -2880,8 +2929,13 @@ export function SocialPlaza3D({
         activeVehicle.x = nextX;
         activeVehicle.z = nextZ;
 
-        // Verifica salto suave nas lombadas (quebra-molas) e nas 2 rampas laterais
-        if (activeVehicle.y <= 0.05 && Math.abs(activeVehicle.speed) > 3.5) {
+        const vehGroundY = Math.max(
+          expansion.getGroundHeightAt(activeVehicle.x, activeVehicle.z),
+          playground.getGroundHeightAt(activeVehicle.x, activeVehicle.z)
+        );
+
+        // Verifica salto suave nas lombadas (quebra-molas), rampas acrobáticas e Pista de Manobras
+        if (activeVehicle.y <= vehGroundY + 0.18 && Math.abs(activeVehicle.speed) > 3.5) {
           for (const sb of speedBumpCoords) {
             if (Math.hypot(activeVehicle.x - sb.x, activeVehicle.z - sb.z) < 2.2) {
               activeVehicle.velY = 4.8;
@@ -2896,14 +2950,123 @@ export function SocialPlaza3D({
               break;
             }
           }
+          for (const er of expansion.jumpRamps) {
+            if (Math.hypot(activeVehicle.x - er.x, activeVehicle.z - er.z) < 3.0) {
+              activeVehicle.velY = 10.8;
+              soundEngine.playJumpPad();
+              break;
+            }
+          }
+          for (const sr of playground.stuntRamps) {
+            if (Math.hypot(activeVehicle.x - sr.x, activeVehicle.z - sr.z) < sr.radius) {
+              activeVehicle.velY = sr.launchVy;
+              soundEngine.playJumpPad();
+              break;
+            }
+          }
         }
 
         activeVehicle.velY += GRAVITY * delta;
         activeVehicle.y += activeVehicle.velY * delta;
-        if (activeVehicle.y < 0) {
-          activeVehicle.y = 0;
+        if (activeVehicle.y < vehGroundY) {
+          activeVehicle.y = vehGroundY;
           activeVehicle.velY = 0;
         }
+
+        // Mecânica "Dar Grau" (Empinar Moto) + Faíscas no Escapamento + Recompensa 3s
+        if (isMoto) {
+          const wheelieKeyHeld =
+            wheeliePressedRef.current ||
+            keys.has('ShiftLeft') ||
+            keys.has('ShiftRight') ||
+            keys.has('Space');
+          const wantsWheelie =
+            !modalPaused &&
+            !collided &&
+            wheelieKeyHeld &&
+            activeVehicle.speed > 4.2 &&
+            activeVehicle.y <= vehGroundY + 0.3;
+
+          if (wantsWheelie && !wasWheelieActive) {
+            soundEngine.playWheelieBoost();
+          } else if (!wantsWheelie && wasWheelieActive && wheelieAngleDeg > 18) {
+            soundEngine.playExhaustPop();
+          }
+          wasWheelieActive = wantsWheelie;
+
+          const targetWheelieDeg = collided ? 0 : wantsWheelie ? 36 : 0;
+          wheelieAngleDeg = THREE.MathUtils.damp(
+            wheelieAngleDeg,
+            targetWheelieDeg,
+            wantsWheelie ? 7.8 : 9.5,
+            delta
+          );
+
+          const speedFactor = Math.min(1, Math.abs(activeVehicle.speed) / 14);
+          const targetLean = -steer * 0.384 * speedFactor;
+          motoLeanRad = THREE.MathUtils.damp(motoLeanRad, targetLean, 9.5, delta);
+
+          // Emite faíscas laranja/douradas no escapamento quando ângulo > 26° em movimento
+          if (wheelieAngleDeg > 26 && activeVehicle.speed > 5.0) {
+            sparkSpawnAccum += delta;
+            if (sparkSpawnAccum >= 0.038) {
+              sparkSpawnAccum = 0;
+              const tailX = activeVehicle.x - forwardX * 1.18;
+              const tailY = activeVehicle.y + 0.18;
+              const tailZ = activeVehicle.z - forwardZ * 1.18;
+              wheelieSparkPool.emit(
+                tailX + (Math.random() - 0.5) * 0.16,
+                tailY,
+                tailZ + (Math.random() - 0.5) * 0.16,
+                -forwardX * (4.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.8,
+                1.4 + Math.random() * 2.2,
+                -forwardZ * (4.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.8,
+                Math.random() < 0.55 ? 0xf97316 : 0xfacc15,
+                0.14 + Math.random() * 0.08,
+                0.32,
+                8.5
+              );
+            }
+          }
+
+          if (wheelieAngleDeg >= 24 && activeVehicle.speed > 4.2 && !collided) {
+            wheelieHoldSec += delta;
+            const rounded = Math.round(wheelieHoldSec * 10) / 10;
+            if (rounded !== lastWheelieHudSec) {
+              lastWheelieHudSec = rounded;
+              setWheelieTimerSec(rounded);
+            }
+            const nowMs = performance.now();
+            if (wheelieHoldSec >= 3.0 && nowMs - lastWheelieRewardMs >= 12000) {
+              lastWheelieRewardMs = nowMs;
+              wheelieHoldSec = 0;
+              lastWheelieHudSec = 0;
+              setWheelieTimerSec(0);
+              soundEngine.playCorrect();
+              setAuraToast('🔥 GRAU PERFEITO! +2 BloxCoins & +5 Aura!');
+              window.setTimeout(() => setAuraToast(null), 2600);
+              const cur = studentRef.current;
+              callbacksRef.current.onUpdateStudent({
+                ...cur,
+                coins: cur.coins + 2,
+                auraPower: (cur.auraPower || 0) + 5,
+              });
+            }
+          } else if (wheelieHoldSec > 0 || lastWheelieHudSec > 0) {
+            wheelieHoldSec = 0;
+            lastWheelieHudSec = 0;
+            setWheelieTimerSec(0);
+          }
+        } else {
+          wheelieAngleDeg = 0;
+          motoLeanRad = 0;
+        }
+
+        // Atualiza síntese contínua de motor (carro / moto + boost do grau)
+        soundEngine.updateEngineSound(
+          Math.min(1, Math.abs(activeVehicle.speed) / MAX_SPEED),
+          isMoto && wheelieAngleDeg > 14
+        );
 
         activeVehicle.kartRig.root.position.set(
           activeVehicle.x,
@@ -2916,10 +3079,12 @@ export function SocialPlaza3D({
           activeVehicle.kartRig,
           activeVehicle.speed,
           steer,
-           activeVehicle.speed > 12,
+          activeVehicle.speed > 12 || wheelieAngleDeg > 22,
           0,
           elapsed,
-          delta
+          delta,
+          (wheelieAngleDeg * Math.PI) / 180,
+          motoLeanRad
         );
 
         pos.x = activeVehicle.x;
@@ -2928,17 +3093,16 @@ export function SocialPlaza3D({
         localRig.root.rotation.y = activeVehicle.rotY;
         horizSpeed = Math.abs(activeVehicle.speed);
 
-        // Câmera acompanha suavemente atrás do veículo
-        cameraYawTargetRef.current = THREE.MathUtils.damp(
-          cameraYawTargetRef.current,
-          activeVehicle.rotY,
-          4.5,
-          delta
-        );
-        cameraYaw = THREE.MathUtils.damp(cameraYaw, cameraYawTargetRef.current, 8, delta);
+        // Câmera acompanha automaticamente atrás da traseira do veículo (shortest-arc, respeitando drag manual)
+        const manualCooldownDone = !draggingCam && performance.now() - lastManualCamDragMs > 900;
+        if (manualCooldownDone && (Math.abs(activeVehicle.speed) > 0.5 || Math.abs(steer) > 0.05)) {
+          const yawDiff = wrapAngleDiff(activeVehicle.rotY, cameraYawTargetRef.current);
+          cameraYawTargetRef.current += yawDiff * Math.min(1, delta * 5.2);
+        }
+        cameraYaw += wrapAngleDiff(cameraYawTargetRef.current, cameraYaw) * Math.min(1, delta * 9.5);
       } else {
         // =====================================================================
-        // MODO A PÉ NA PRAÇA
+        // MODO A PÉ NA PRAÇA E EXPANSÃO URBANA
         // =====================================================================
         const mag = Math.hypot(inputX, inputY);
         if (mag > 1) {
@@ -2946,7 +3110,7 @@ export function SocialPlaza3D({
           inputY /= mag;
         }
 
-        cameraYaw = THREE.MathUtils.damp(cameraYaw, cameraYawTargetRef.current, 12, delta);
+        cameraYaw += wrapAngleDiff(cameraYawTargetRef.current, cameraYaw) * Math.min(1, delta * 12);
         const sinY = Math.sin(cameraYaw);
         const cosY = Math.cos(cameraYaw);
         const worldVx = (inputX * cosY - inputY * sinY) * MOVE_SPEED;
@@ -2964,7 +3128,11 @@ export function SocialPlaza3D({
         prevJumpTouch = jumpTouch;
 
         // AABB Collision Resolution with Auto-Step
-        pos.x += vel.x * delta;
+        pos.x = THREE.MathUtils.clamp(
+          pos.x + vel.x * delta,
+          EXPANDED_MAP_BOUNDS.minX,
+          EXPANDED_MAP_BOUNDS.maxX
+        );
         for (const c of plazaColliders) {
           if (!c.blockPlayer) continue;
           const cTop = c.y + c.h / 2;
@@ -2984,7 +3152,11 @@ export function SocialPlaza3D({
           }
         }
 
-        pos.z += vel.z * delta;
+        pos.z = THREE.MathUtils.clamp(
+          pos.z + vel.z * delta,
+          EXPANDED_MAP_BOUNDS.minZ,
+          EXPANDED_MAP_BOUNDS.maxZ
+        );
         for (const c of plazaColliders) {
           if (!c.blockPlayer) continue;
           const cTop = c.y + c.h / 2;
@@ -3007,7 +3179,10 @@ export function SocialPlaza3D({
         vel.y += GRAVITY * delta;
         pos.y += vel.y * delta;
 
-        let supportY = 0;
+        let supportY = Math.max(
+          expansion.getGroundHeightAt(pos.x, pos.z),
+          playground.getGroundHeightAt(pos.x, pos.z)
+        );
         for (const c of plazaColliders) {
           if (!c.blockPlayer) continue;
           const overlapX = pos.x + HALF_W > c.x - c.w / 2 && pos.x - HALF_W < c.x + c.w / 2;
@@ -3033,9 +3208,18 @@ export function SocialPlaza3D({
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           localRig.root.rotation.y += diff * Math.min(1, delta * 14);
+
+          // Giro automático suave da câmera para trás das costas do personagem ao virar ou andar
+          const manualCooldownDone = !draggingCam && performance.now() - lastManualCamDragMs > 950;
+          if (manualCooldownDone && inputY > -0.45) {
+            const desiredBackYaw = localRig.root.rotation.y + Math.PI;
+            const camDiff = wrapAngleDiff(desiredBackYaw, cameraYawTargetRef.current);
+            const followRate = Math.abs(inputX) > 0.15 ? 2.6 : 1.7;
+            cameraYawTargetRef.current += camDiff * Math.min(1, delta * followRate);
+          }
         }
 
-        // Detecta proximidade (< 3.5u) de qualquer um dos 4 veículos estacionados
+        // Detecta proximidade (< 3.5u) de qualquer veículo estacionado (Praça + Orla do Caeté)
         let foundNear: PlazaVehicleDef | null = null;
         vehicleEntities.forEach((ve) => {
           const d = Math.hypot(pos.x - ve.x, pos.z - ve.z);
@@ -3048,6 +3232,134 @@ export function SocialPlaza3D({
           lastNearbyVehicleId = foundId;
           setNearbyVehicle(foundNear);
         }
+      }
+
+      // Atualiza Física dos Objetos Leves Empurráveis (cones, barreiras, mesas, banquinhos, lixeiras)
+      const moverVx = activeVehicle ? -Math.sin(activeVehicle.rotY) * activeVehicle.speed : vel.x;
+      const moverVz = activeVehicle ? -Math.cos(activeVehicle.rotY) * activeVehicle.speed : vel.z;
+      const moverRad = activeVehicle
+        ? isMotorcycleStyle(activeVehicle.def.style)
+          ? 0.85
+          : 1.2
+        : 0.58;
+      const knockRes = knockables.update(
+        delta,
+        elapsed,
+        pos.x,
+        pos.y,
+        pos.z,
+        moverVx,
+        moverVz,
+        moverRad,
+        Boolean(activeVehicle),
+        expansion.getGroundHeightAt
+      );
+      if (knockRes.bumped) {
+        soundEngine.playPropBump(knockRes.hitIntensity);
+        // Redução máxima de 5% ao empurrar objetos leves — o veículo nunca trava!
+        if (activeVehicle) {
+          activeVehicle.speed *= 0.95;
+        }
+      }
+
+      // Atualiza Faíscas do Grau, Bots Vendedores e Playground Interativo + Pista de Manobras
+      wheelieSparkPool.update(delta);
+      vendors.update(elapsed, delta, pos.x, pos.z);
+
+      const pgRes = playground.update({
+        elapsed,
+        delta,
+        playerX: pos.x,
+        playerY: pos.y,
+        playerZ: pos.z,
+        playerVx: moverVx,
+        playerVz: moverVz,
+        isDriving: Boolean(activeVehicle),
+        isGrounded,
+        onTrampolineBounce: () => {
+          soundEngine.playJumpPad();
+        },
+        onStuntBoost: (label) => {
+          soundEngine.playCorrect();
+          setAuraToast(`🔥 ${label} +2 BloxCoins!`);
+          window.setTimeout(() => setAuraToast(null), 2200);
+          const cur = studentRef.current;
+          callbacksRef.current.onUpdateStudent({
+            ...cur,
+            coins: cur.coins + 2,
+          });
+        },
+        onGoalScored: (kind) => {
+          soundEngine.playCorrect();
+          setAuraToast(
+            kind === 'basquete'
+              ? '🏀 CESTAÇA NA PRAÇA! +3 BloxCoins!'
+              : '⚽ GOLAÇO NA MINI-QUADRA! +3 BloxCoins!'
+          );
+          window.setTimeout(() => setAuraToast(null), 2400);
+          const cur = studentRef.current;
+          callbacksRef.current.onUpdateStudent({
+            ...cur,
+            coins: cur.coins + 3,
+          });
+        },
+      });
+      if (!activeVehicle) {
+        if (pgRes.overrideVelY !== null) {
+          vel.y = pgRes.overrideVelY;
+          isGrounded = false;
+        }
+        if (pgRes.pushDx !== 0 || pgRes.pushDz !== 0) {
+          pos.x += pgRes.pushDx;
+          pos.z += pgRes.pushDz;
+        }
+        if (pgRes.slideVx !== null && pgRes.slideVz !== null) {
+          vel.x = pgRes.slideVx;
+          vel.z = pgRes.slideVz;
+        }
+      }
+
+      // Atualiza Moedas Coletáveis (20x, +3 BloxCoins cada — sem resetar a cena 3D!) e Entrega Expressa de Bragança
+      const distMeters = expansion.update({
+        elapsed,
+        delta,
+        playerX: pos.x,
+        playerY: pos.y,
+        playerZ: pos.z,
+        isDriving: Boolean(activeVehicle),
+        activeDeliveryId: activeDeliveryRef.current ? activeDeliveryRef.current.id : null,
+        onCollectCoin: () => {
+          soundEngine.playCoin();
+          setAuraToast(`🪙 +3 BloxCoins coletados na cidade!`);
+          window.setTimeout(() => setAuraToast(null), 1600);
+          const cur = studentRef.current;
+          callbacksRef.current.onUpdateStudent({
+            ...cur,
+            coins: cur.coins + 3,
+          });
+        },
+        onArriveDelivery: (dest) => {
+          if (deliveryQuizOpenRef.current) return;
+          driveControlsRef.current.throttle = false;
+          driveControlsRef.current.brakeReverse = false;
+          soundEngine.playCheckpoint();
+          const cur = studentRef.current;
+          const picked = getQuestionsForMode(cur.worldId, 'vehicle_rally', 1, cur.id)[0];
+          if (picked) {
+            deliveryQuizOpenRef.current = true;
+            setDeliveryQuiz({
+              dest,
+              question: picked,
+              shownAtMs: Date.now(),
+              answeredIdx: null,
+            });
+          }
+        },
+      });
+      if (distMeters !== null) {
+        setDeliveryDistMeters((prev) =>
+          prev === null || Math.abs(prev - distMeters) >= 2 ? distMeters : prev
+        );
       }
 
       // Check if player is inside the Energy Circle ("Zona de Farmar Aura")
@@ -3144,9 +3456,21 @@ export function SocialPlaza3D({
         );
       }
 
-      // Check Physical Portal Proximity (< 4.5u HUD card) & Entry (< 2.25u) along z = -26.5
+      wheelTotem.update(elapsed);
+
+      // Check Physical Portal & Daily Wheel Totem Proximity (< 4.5u HUD card)
       let closestPortal: NearbyPortalInfo | null = null;
       let closestPortalDist = 4.5;
+      const wheelDist = Math.hypot(pos.x - wheelTotem.x, pos.z - wheelTotem.z);
+      if (wheelDist < wheelTotem.interactRadius) {
+        closestPortalDist = wheelDist;
+        closestPortal = {
+          id: 'wheel',
+          title: '🎡 Roleta Diária',
+          subtitle: 'Gire grátis e ganhe Coins, XP ou 2x XP!',
+          colorHex: '#facc15',
+        };
+      }
       for (const p of portalDefs) {
         const dist = Math.hypot(pos.x - p.x, pos.z - p.z);
         if (dist < closestPortalDist) {
@@ -3226,14 +3550,10 @@ export function SocialPlaza3D({
           const avatarRig = createAvatarRig(
             lp.avatarColor || '#38bdf8',
             lp.equippedHat || null,
-            lp.equippedJersey || null
+            lp.equippedJersey || null,
+            lp.equippedBack || null,
+            lp.equippedAura || null
           );
-          if (lp.equippedBack) {
-            avatarRig.hatContainer.add(buildCosmeticRig(lp.equippedBack).group);
-          }
-          if (lp.equippedAura) {
-            avatarRig.hatContainer.add(buildCosmeticRig(lp.equippedAura).group);
-          }
           group.add(avatarRig.root);
 
           const labelSprite = new THREE.Sprite(
@@ -3308,7 +3628,11 @@ export function SocialPlaza3D({
               lp.avatarColor || '#38bdf8',
               lp.equippedHat || null,
               lp.equippedJersey || null,
-              desiredStyle
+              desiredStyle,
+              undefined,
+              undefined,
+              lp.equippedBack || null,
+              lp.equippedAura || null
             );
             entry.kartStyle = desiredStyle;
             entry.group.add(entry.kartRig.root);
@@ -3465,9 +3789,27 @@ export function SocialPlaza3D({
 
       const sinYaw = Math.sin(cameraYaw);
       const cosYaw = Math.cos(cameraYaw);
-      const camX = pos.x + sinYaw * curCamDist;
-      const camY = Math.max(1.4, pos.y + curCamHeight + cameraPitchOffset * curCamDist * 0.45);
-      const camZ = pos.z + cosYaw * curCamDist;
+      let camX = pos.x + sinYaw * curCamDist;
+      let camY = Math.max(1.4, pos.y + curCamHeight + cameraPitchOffset * curCamDist * 0.45);
+      let camZ = pos.z + cosYaw * curCamDist;
+
+      // Anti-Clipping da Câmera (Spring-Arm Raycaster contra casas, muros, trailers e Mirante)
+      camOrigin.set(pos.x, pos.y + 1.85, pos.z);
+      camDir.set(camX - camOrigin.x, camY - camOrigin.y, camZ - camOrigin.z);
+      const desiredCamLen = camDir.length();
+      if (desiredCamLen > 0.5 && cameraOccluders.length > 0) {
+        camDir.divideScalar(desiredCamLen);
+        camRaycaster.set(camOrigin, camDir);
+        camRaycaster.near = 0.25;
+        camRaycaster.far = desiredCamLen;
+        const hits = camRaycaster.intersectObjects(cameraOccluders, false);
+        if (hits.length > 0) {
+          const safeDist = Math.max(1.8, hits[0].distance - 0.45);
+          camX = camOrigin.x + camDir.x * safeDist;
+          camY = Math.max(1.15, camOrigin.y + camDir.y * safeDist);
+          camZ = camOrigin.z + camDir.z * safeDist;
+        }
+      }
       camera.position.set(camX, camY, camZ);
 
       // Ponto de visão elevado + deslocado à frente (horizonte aberto e placas legíveis)
@@ -3535,17 +3877,29 @@ export function SocialPlaza3D({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      if (pendingCoinsRef.current > 0) {
+        const leftover = pendingCoinsRef.current;
+        pendingCoinsRef.current = 0;
+        const cur = studentRef.current;
+        callbacksRef.current.onUpdateStudent({
+          ...cur,
+          coins: cur.coins + leftover,
+        });
+      }
+      rebuildLocalCosmeticsRef.current = null;
+      updateTop3TotemRef.current = null;
+      soundEngine.stopEngineLoop();
+      vendors.dispose();
+      wheelieSparkPool.mesh.geometry.dispose();
+      (wheelieSparkPool.mesh.material as THREE.Material).dispose();
+      flagRig.dispose();
+      knockables.clear();
+      wheelTotem.dispose();
+      playground.dispose();
+      expansion.dispose();
       disposeSceneResources(scene, renderer, envRig.envTexture);
     };
-  }, [
-    student.id,
-    student.avatarColor,
-    student.equippedHat,
-    student.equippedJersey,
-    top3Students,
-    simulatedClassmates,
-    graphicsQuality,
-  ]);
+  }, [student.id, graphicsQuality]);
 
   const totalOnlineCount = 1 + Math.max(onlinePeers.length, simulatedClassmates.length);
   const currentAuraLv = getAuraLevel(student.auraPower || 0);
@@ -3553,6 +3907,7 @@ export function SocialPlaza3D({
   const activeVehicleDef = drivingVehicleId
     ? PLAZA_VEHICLES.find((v) => v.id === drivingVehicleId) || null
     : null;
+  const drivingMoto = Boolean(activeVehicleDef && isMotorcycleStyle(activeVehicleDef.style));
 
   const handleEnterNearbyPortal = () => {
     if (!nearbyPortal) return;
@@ -3561,6 +3916,8 @@ export function SocialPlaza3D({
       onOpenShop();
     } else if (nearbyPortal.id === 'multiplayer') {
       onOpenMultiplayer();
+    } else if (nearbyPortal.id === 'wheel') {
+      onOpenWheel();
     } else {
       onEnterGameMode(nearbyPortal.id);
     }
@@ -3644,7 +4001,7 @@ export function SocialPlaza3D({
                   className="flex min-h-[38px] items-center gap-2 rounded-xl bg-sky-500/15 px-3 py-1.5 text-xs font-black text-sky-300 hover:bg-sky-500/25"
                 >
                   <Gamepad2 className="h-4 w-4 shrink-0" />
-                  <span>6 Modalidades (Jogar)</span>
+                  <span>10 Modalidades (Jogar)</span>
                 </button>
                 <button
                   type="button"
@@ -3744,6 +4101,56 @@ export function SocialPlaza3D({
                 >
                   ⚡ Corrida Turbo
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlazaMenuOpen(false);
+                    onEnterGameMode('rising_tide');
+                  }}
+                  className="flex min-h-[34px] items-center rounded-xl px-3 py-1 text-xs font-bold text-cyan-300 hover:bg-cyan-500/15"
+                >
+                  🌊 A Maré Subiu! (Ajuruteua)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlazaMenuOpen(false);
+                    onEnterGameMode('math_runner');
+                  }}
+                  className="flex min-h-[34px] items-center rounded-xl px-3 py-1 text-xs font-bold text-violet-300 hover:bg-violet-500/15"
+                >
+                  ⚡ Corredor Multiplicador
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlazaMenuOpen(false);
+                    onEnterGameMode('prop_hunt');
+                  }}
+                  className="flex min-h-[34px] items-center rounded-xl px-3 py-1 text-xs font-bold text-fuchsia-300 hover:bg-fuchsia-500/15"
+                >
+                  🎭 Esconde-Esconde (Prop Hunt)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlazaMenuOpen(false);
+                    onEnterGameMode('treasure_hunt');
+                  }}
+                  className="flex min-h-[34px] items-center rounded-xl px-3 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500/15"
+                >
+                  🧭 Caça ao Tesouro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlazaMenuOpen(false);
+                    onEnterGameMode('battle_royale');
+                  }}
+                  className="flex min-h-[34px] items-center rounded-xl px-3 py-1 text-xs font-bold text-rose-400 hover:bg-rose-500/15"
+                >
+                  🎯 Batalha Royale Edu
+                </button>
 
                 <div className="my-1 border-t border-slate-800" />
                 <button
@@ -3803,6 +4210,21 @@ export function SocialPlaza3D({
                 <Users className="h-2.5 w-2.5" />
                 {totalOnlineCount}
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenWheel}
+              className="relative flex min-h-[34px] items-center gap-1 rounded-xl border border-fuchsia-400/55 bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-extrabold text-fuchsia-200 hover:bg-fuchsia-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              title="Roleta Diária de Prêmios"
+            >
+              <span>🎡</span>
+              <span className="hidden xs:inline sm:inline">Roleta</span>
+              {wheelSpinsLeft > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-300 px-1 text-[10px] font-black text-slate-950">
+                  {wheelSpinsLeft}
+                </span>
+              )}
             </button>
 
             <button
@@ -4030,6 +4452,50 @@ export function SocialPlaza3D({
           </div>
         )}
 
+        {/* Mini-Missão de Carro: Entrega Expressa de Bragança */}
+        {drivingVehicleId && !deliveryQuiz && (
+          <div className="pointer-events-auto mx-auto flex items-center gap-2">
+            {!activeDelivery ? (
+              <button
+                type="button"
+                onClick={() => handleStartDelivery()}
+                className="flex items-center gap-1.5 rounded-xl border border-emerald-400/70 bg-emerald-500/90 px-3.5 py-1.5 text-xs font-black text-slate-950 shadow-xl backdrop-blur-sm hover:bg-emerald-400 active:scale-95 transition-all"
+              >
+                <Package className="h-3.5 w-3.5 shrink-0" />
+                <span>Iniciar Entrega (+25 Coins)</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-400/70 bg-slate-950/90 px-3 py-1.5 text-xs font-extrabold text-emerald-200 shadow-xl backdrop-blur-md">
+                <Navigation className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span>
+                  Destino: <strong className="text-white">{activeDelivery.name}</strong>
+                </span>
+                <span className="rounded-md bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[11px] font-black text-emerald-300 tabular-nums">
+                  {deliveryDistMeters !== null ? `${deliveryDistMeters}m` : '...'}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCancelDelivery}
+                  className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-md bg-slate-800 text-slate-300 hover:bg-rose-500 hover:text-white"
+                  aria-label="Cancelar entrega"
+                  title="Cancelar entrega"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {drivingMoto && wheelieTimerSec > 0.1 && (
+          <div className="mx-auto flex items-center gap-1.5 rounded-xl border-2 border-amber-400 bg-gradient-to-r from-orange-600/95 via-amber-500/95 to-orange-600/95 px-3.5 py-1 text-xs font-black text-slate-950 shadow-xl animate-pulse">
+            <span>🔥 GRAU: {wheelieTimerSec.toFixed(1)}s</span>
+            <span className="rounded bg-slate-950/20 px-1.5 py-0.5 text-[10px]">
+              Meta 3.0s
+            </span>
+          </div>
+        )}
+
         {auraToast && (
           <div className="mx-auto rounded-lg border border-cyan-400/70 bg-cyan-950/90 px-3 py-1 text-xs font-extrabold text-cyan-200 shadow-lg">
             {auraToast}
@@ -4046,7 +4512,11 @@ export function SocialPlaza3D({
             className="pointer-events-auto flex items-center gap-2 rounded-2xl border-2 bg-slate-950/90 px-4 py-2.5 text-xs sm:text-sm font-black text-white shadow-2xl backdrop-blur-md active:scale-95 transition-transform"
             style={{ borderColor: nearbyPortal.colorHex }}
           >
-            <span>🚪 Aproxime-se para entrar:</span>
+            <span>
+              {nearbyPortal.id === 'wheel'
+                ? '✨ Toque para girar:'
+                : '🚪 Aproxime-se para entrar:'}
+            </span>
             <span style={{ color: nearbyPortal.colorHex }}>{nearbyPortal.title}</span>
           </button>
         )}
@@ -4112,13 +4582,165 @@ export function SocialPlaza3D({
         )}
       </div>
 
+      {/* Modal Rápido BNCC da Entrega Expressa de Bragança */}
+      {deliveryQuiz && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-emerald-400/50 bg-slate-900 p-5 text-white shadow-2xl">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                  <Package className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                    Entrega Expressa · {deliveryQuiz.dest.name}
+                  </p>
+                  <p className="text-xs text-slate-400">{deliveryQuiz.dest.subtitle}</p>
+                </div>
+              </div>
+              <span className="rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 font-mono text-xs font-black text-amber-300">
+                +25 Coins
+              </span>
+            </div>
+
+            <div className="mb-4 rounded-xl border border-white/10 bg-slate-950/80 p-3.5">
+              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                {deliveryQuiz.question.bnccCode || 'BNCC'} · {deliveryQuiz.question.topic}
+              </p>
+              <p className="text-sm font-extrabold leading-snug text-white">
+                {deliveryQuiz.question.prompt}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2">
+              {deliveryQuiz.question.options.map((opt, idx) => {
+                const answered = deliveryQuiz.answeredIdx !== null;
+                const isSelected = deliveryQuiz.answeredIdx === idx;
+                const isCorrectOpt = idx === deliveryQuiz.question.correctIndex;
+                let btnStyle =
+                  'border-white/15 bg-slate-800/80 text-white hover:border-sky-400 hover:bg-slate-800';
+                if (answered) {
+                  if (isCorrectOpt) {
+                    btnStyle = 'border-emerald-400 bg-emerald-500/25 text-emerald-200';
+                  } else if (isSelected) {
+                    btnStyle = 'border-rose-400 bg-rose-500/25 text-rose-200';
+                  } else {
+                    btnStyle = 'border-white/5 bg-slate-900/50 text-slate-500';
+                  }
+                }
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={answered}
+                    onClick={() => handleAnswerDeliveryQuestion(idx)}
+                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs sm:text-sm font-bold transition-all ${btnStyle}`}
+                  >
+                    <span>
+                      <strong className="mr-2 text-sky-300">
+                        {String.fromCharCode(65 + idx)}.
+                      </strong>
+                      {opt}
+                    </span>
+                    {answered && isCorrectOpt && (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    )}
+                    {answered && isSelected && !isCorrectOpt && (
+                      <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {deliveryQuiz.answeredIdx !== null && (
+              <div className="mt-4 space-y-3">
+                <div
+                  className={`rounded-xl border p-3 text-xs leading-relaxed ${
+                    deliveryQuiz.answeredIdx === deliveryQuiz.question.correctIndex
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-100'
+                      : 'border-amber-400/50 bg-amber-500/15 text-amber-100'
+                  }`}
+                >
+                  <p className="font-black">
+                    {deliveryQuiz.answeredIdx === deliveryQuiz.question.correctIndex
+                      ? '🎉 Entrega concluída! Você ganhou +25 BloxCoins e +40 XP!'
+                      : '💡 Quase lá! Você ganhou +5 BloxCoins de participação.'}
+                  </p>
+                  {deliveryQuiz.question.explanation && (
+                    <p className="mt-1 text-slate-200">{deliveryQuiz.question.explanation}</p>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleStartDelivery(deliveryQuiz.dest.id)}
+                    className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-400 px-3 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-300 active:scale-95"
+                  >
+                    <Package className="h-4 w-4" />
+                    <span>Próxima Entrega</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeliveryQuiz(null)}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-800 px-3 py-2.5 text-xs font-extrabold text-white hover:bg-slate-700 active:scale-95"
+                  >
+                    <Car className="h-4 w-4" />
+                    <span>Continuar Dirigindo</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Audio & Graphics Settings Modal */}
       <AudioSettingsModal isOpen={audioModalOpen} onClose={() => setAudioModalOpen(false)} />
+
+      {/* Botão Touch "🏍️ GRAU" na Zona Segura Direita (substitui PULAR enquanto pilota Moto) */}
+      {drivingMoto && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            wheeliePressedRef.current = true;
+            setWheelieHoldingUi(true);
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            wheeliePressedRef.current = false;
+            setWheelieHoldingUi(false);
+          }}
+          onPointerCancel={() => {
+            wheeliePressedRef.current = false;
+            setWheelieHoldingUi(false);
+          }}
+          style={{
+            bottom: 'calc(115px + env(safe-area-inset-bottom))',
+            right: '20px',
+          }}
+          className={`pointer-events-auto touch-none-select fixed z-[60] flex h-[68px] w-[68px] flex-col items-center justify-center rounded-full border-4 border-amber-200/95 text-slate-950 shadow-2xl transition-transform ${
+            wheelieHoldingUi
+              ? 'scale-90 bg-gradient-to-br from-orange-500 to-amber-300'
+              : 'bg-gradient-to-br from-amber-400 via-orange-400 to-amber-500 hover:brightness-110'
+          }`}
+          aria-label="Dar Grau na Moto"
+          title="Segure para empinar a moto (Shift/Espaço no PC)"
+        >
+          <span className="text-xl leading-none">🏍️</span>
+          <span className="mt-0.5 font-display text-[11px] font-black tracking-wide leading-none">
+            GRAU
+          </span>
+        </button>
+      )}
 
       {/* Mobile Touch Controls (Joystick + Isolated Elevated Jump Button) */}
       <MobileControls
         inputRef={mobileInputRef}
         onRotateCameraStep={() => setRotateCameraSignal((c) => c + 1)}
+        hideJumpButton={drivingMoto}
       />
     </div>
   );
