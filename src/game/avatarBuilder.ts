@@ -22,6 +22,9 @@ export interface AvatarRig {
   slotBack: THREE.Group;
   slotAura: THREE.Group;
   hatContainer: THREE.Group; // Backward-compatible alias for slotHat
+  baseOutfitMat: THREE.MeshStandardMaterial;
+  pantsMat: THREE.MeshStandardMaterial;
+  beltMat: THREE.MeshStandardMaterial;
   trophyProp: THREE.Group;
   championSparksGroup: THREE.Group;
   farmingAuraGroup: THREE.Group;
@@ -29,17 +32,26 @@ export interface AvatarRig {
   hasFireAura: boolean;
 }
 
-function clearCosmeticSlotGroup(slotGroup: THREE.Group): void {
+function clearCosmeticSlotGroup(
+  slotGroup: THREE.Group,
+  preserveMaterials?: Set<THREE.Material>
+): void {
   while (slotGroup.children.length > 0) {
     const child = slotGroup.children[0];
     slotGroup.remove(child);
     child.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
         obj.geometry?.dispose();
+        const disposeMat = (m: THREE.Material) => {
+          if (preserveMaterials && preserveMaterials.has(m)) return;
+          const std = m as THREE.MeshStandardMaterial;
+          if (std.map) std.map.dispose();
+          m.dispose();
+        };
         if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
+          obj.material.forEach(disposeMat);
         } else if (obj.material) {
-          obj.material.dispose();
+          disposeMat(obj.material);
         }
       }
     });
@@ -359,12 +371,73 @@ export function createAvatarRig(
     slotBack,
     slotAura,
     hatContainer,
+    baseOutfitMat,
+    pantsMat,
+    beltMat,
     trophyProp,
     championSparksGroup,
     farmingAuraGroup,
     fireParticles: builtAura.fireParticles,
     hasFireAura: builtAura.hasFireAura,
   };
+}
+
+/** Alias matching shared buildAvatar naming */
+export const buildAvatar = createAvatarRig;
+
+/** Updates Slot 1 (slot_jersey + sleeves & shorts colors) in-place without recreating the peer */
+export function updateAvatarJersey(
+  rig: AvatarRig,
+  avatarColorHex: string,
+  equippedJersey: string | null
+): void {
+  const preserve = new Set<THREE.Material>([rig.baseOutfitMat, rig.beltMat]);
+  clearCosmeticSlotGroup(rig.slotJersey, preserve);
+
+  const jerseyData = equippedJersey ? buildJerseyTextures(equippedJersey) : null;
+  rig.baseOutfitMat.color.set(jerseyData ? jerseyData.sleeveColor : avatarColorHex || '#38bdf8');
+  rig.pantsMat.color.set(jerseyData ? jerseyData.shortsColor : '#1e293b');
+
+  let torsoMaterials: THREE.Material | THREE.Material[] = rig.baseOutfitMat;
+  if (jerseyData) {
+    const frontMat = new THREE.MeshStandardMaterial({
+      map: jerseyData.frontMap,
+      roughness: 0.4,
+      metalness: 0.08,
+    });
+    const backMat = new THREE.MeshStandardMaterial({
+      map: jerseyData.backMap,
+      roughness: 0.4,
+      metalness: 0.08,
+    });
+    torsoMaterials = [
+      rig.baseOutfitMat,
+      rig.baseOutfitMat,
+      rig.baseOutfitMat,
+      rig.baseOutfitMat,
+      frontMat,
+      backMat,
+    ];
+  }
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.88, 0.44), torsoMaterials);
+  torso.position.set(0, 1.3, 0);
+  torso.castShadow = true;
+  torso.receiveShadow = true;
+  rig.slotJersey.add(torso);
+
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.12, 0.47), rig.beltMat);
+  belt.position.set(0, 0.92, 0);
+  rig.slotJersey.add(belt);
+
+  if (!jerseyData) {
+    const emblem = new THREE.Mesh(
+      new THREE.BoxGeometry(0.26, 0.26, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.25, metalness: 0.3 })
+    );
+    emblem.position.set(0, 1.38, 0.22);
+    rig.slotJersey.add(emblem);
+  }
 }
 
 export function updateAvatarHat(rig: AvatarRig, equippedHat: string | null): void {
@@ -406,6 +479,42 @@ export function updateAvatarCosmeticSlots(
   updateAvatarHat(rig, equippedHat);
   updateAvatarBack(rig, equippedBack);
   updateAvatarAura(rig, equippedAura);
+}
+
+/**
+ * Updates ALL 4 cosmetic slots (slot_jersey, slot_hat, slot_back, slot_aura) on an existing
+ * AvatarRig in-place without recreating the peer or resetting its world position.
+ */
+export function applyCosmeticsToAvatar(
+  rig: AvatarRig,
+  appearance: {
+    avatarColor: string;
+    equippedJersey?: string | null;
+    equippedHat?: string | null;
+    equippedBack?: string | null;
+    equippedAura?: string | null;
+  }
+): void {
+  // Normalize & separate any legacy back/aura IDs if present
+  let resolvedHat = normalizeCosmeticId(appearance.equippedHat ?? null);
+  let resolvedBack = normalizeCosmeticId(appearance.equippedBack ?? null);
+  let resolvedAura = normalizeCosmeticId(appearance.equippedAura ?? null);
+
+  if (resolvedHat) {
+    const hatSlot = getCosmeticSlot(resolvedHat);
+    if (hatSlot === 'back') {
+      if (!resolvedBack) resolvedBack = resolvedHat;
+      resolvedHat = null;
+    } else if (hatSlot === 'aura') {
+      if (!resolvedAura) resolvedAura = resolvedHat;
+      resolvedHat = null;
+    }
+  }
+
+  updateAvatarJersey(rig, appearance.avatarColor || '#38bdf8', appearance.equippedJersey ?? null);
+  updateAvatarHat(rig, resolvedHat);
+  updateAvatarBack(rig, resolvedBack);
+  updateAvatarAura(rig, resolvedAura);
 }
 
 export function animateAvatarRig(

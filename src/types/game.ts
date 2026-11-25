@@ -120,6 +120,7 @@ export interface MultiplayerPlayerInfo {
   equippedAura?: string | null;
   equippedTitle?: string | null;
   isBot?: boolean;
+  isHost?: boolean;
   ready: boolean;
   joinedAt: number;
 }
@@ -129,6 +130,7 @@ export interface MultiplayerSessionConfig {
   roomCode: string; // 'PUBLIC' or 4-digit code
   channelName: string;
   isPublic: boolean;
+  hostId?: string;
   players: MultiplayerPlayerInfo[];
   seed: number;
 }
@@ -320,8 +322,11 @@ export interface OnlinePlayerPresence {
   equippedTitle?: string | null;
   movementStyle?: MovementStyle;
   auraPower?: number;
+  auraLevel?: number;
   isFarmingAura?: boolean;
   isDriving?: boolean;
+  isWheelie?: boolean;
+  isJumping?: boolean;
   vehicleType?: string | null;
   drivingVehicleId?: string | null;
   x: number;

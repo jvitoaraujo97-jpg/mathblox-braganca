@@ -3,7 +3,9 @@ import {
   Bot,
   Car,
   Check,
+  CheckCircle2,
   Copy,
+  Crown,
   Globe,
   KeyRound,
   Play,
@@ -18,8 +20,11 @@ import {
   isBotPlayer,
 } from '../services/botSimulator';
 import {
+  buildRoomChannelName,
   generatePrivateRoomCode,
   MultiplayerLobbyClient,
+  resolveMatchHostId,
+  studentToMultiplayerInfo,
 } from '../services/multiplayerService';
 import { getJerseyConfig } from '../three/jerseyBuilder';
 import {
@@ -36,8 +41,6 @@ interface MultiplayerLobbyModalProps {
   onClose: () => void;
 }
 
-const AUTO_FILL_COUNTDOWN_SEC = 8;
-
 export function MultiplayerLobbyModal({
   isOpen,
   student,
@@ -50,18 +53,21 @@ export function MultiplayerLobbyModal({
     mode: MultiplayerGameType;
     code: string;
     isPublic: boolean;
+    isCreator: boolean;
     seed: number;
   } | null>(null);
 
   const [players, setPlayers] = useState<MultiplayerPlayerInfo[]>([]);
-  const [countdown, setCountdown] = useState<number | null>(null);
+  const [fillWithBots, setFillWithBots] = useState(true);
+  const [myReady, setMyReady] = useState(false);
+  const [countdownTargetMs, setCountdownTargetMs] = useState<number | null>(null);
+  const [countdownDisplay, setCountdownDisplay] = useState<'3' | '2' | '1' | 'VAI!' | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const lobbyRef = useRef<MultiplayerLobbyClient | null>(null);
-  const playersRef = useRef<MultiplayerPlayerInfo[]>([]);
-  playersRef.current = players;
   const onStartRef = useRef(onStartMultiplayer);
   onStartRef.current = onStartMultiplayer;
+  const lastBeepRef = useRef<string | null>(null);
 
   // Cleanup when modal closes
   useEffect(() => {
@@ -70,23 +76,39 @@ export function MultiplayerLobbyModal({
       lobbyRef.current = null;
       setActiveRoom(null);
       setPlayers([]);
-      setCountdown(null);
+      setFillWithBots(true);
+      setMyReady(false);
+      setCountdownTargetMs(null);
+      setCountdownDisplay(null);
+      lastBeepRef.current = null;
     }
   }, [isOpen]);
 
-  // Connect to Realtime room whenever activeRoom changes
+  // Connect to Realtime room whenever activeRoom changes (NO auto-start timer!)
   useEffect(() => {
     if (!isOpen || !activeRoom) return;
+
+    setFillWithBots(true);
+    setMyReady(activeRoom.isCreator);
+    setCountdownTargetMs(null);
+    setCountdownDisplay(null);
+    lastBeepRef.current = null;
 
     const client = new MultiplayerLobbyClient({
       mode: activeRoom.mode,
       roomCode: activeRoom.code,
       isPublic: activeRoom.isPublic,
+      isRoomCreator: activeRoom.isCreator,
       student,
       onPlayersChange: (list) => {
         setPlayers(list);
       },
+      onCountdownSignal: (payload) => {
+        setCountdownTargetMs(payload.startAtMs);
+      },
       onStartSignal: (config) => {
+        setCountdownTargetMs(null);
+        setCountdownDisplay(null);
         soundEngine.playTurboBoost();
         onStartRef.current(config);
       },
@@ -102,44 +124,50 @@ export function MultiplayerLobbyModal({
     };
   }, [isOpen, activeRoom, student]);
 
-  // Automatic 8-second countdown: fills remaining empty slots with Bragantine bots if room isn't full
+  // Synchronized "3, 2, 1, VAI!" visual countdown ticker
   useEffect(() => {
-    if (!activeRoom) {
-      setCountdown(null);
+    if (!countdownTargetMs) {
+      setCountdownDisplay(null);
+      lastBeepRef.current = null;
       return;
     }
 
-    const maxSlots = activeRoom.mode === 'duel' ? 2 : 6;
-    setCountdown(AUTO_FILL_COUNTDOWN_SEC);
+    const updateDisplay = () => {
+      const remaining = countdownTargetMs - Date.now();
+      let label: '3' | '2' | '1' | 'VAI!';
+      if (remaining > 2000) label = '3';
+      else if (remaining > 1000) label = '2';
+      else if (remaining > 220) label = '1';
+      else label = 'VAI!';
 
-    const timer = window.setInterval(() => {
-      setCountdown((prev) => {
-        if (prev === null) return null;
-        if (prev <= 1) {
-          const filledRoster = fillPlayersWithBots(
-            playersRef.current,
-            maxSlots,
-            student.worldId,
-            activeRoom.seed
-          );
-          lobbyRef.current?.triggerStartMatch(filledRoster);
-          return 0;
-        }
-        if (prev <= 4) {
+      setCountdownDisplay(label);
+      if (lastBeepRef.current !== label) {
+        lastBeepRef.current = label;
+        if (label === 'VAI!') {
+          soundEngine.playTurboBoost();
+        } else {
           soundEngine.playGateProximity();
         }
-        return prev - 1;
-      });
-    }, 1000);
+      }
+    };
 
-    return () => window.clearInterval(timer);
-  }, [activeRoom, student.worldId]);
+    updateDisplay();
+    const iv = window.setInterval(updateDisplay, 90);
+    return () => window.clearInterval(iv);
+  }, [countdownTargetMs]);
 
   const maxSlots = activeRoom?.mode === 'duel' ? 2 : 6;
 
-  // Preview of Bragantine bots that will fill empty slots (marked with [BOT] only in lobby)
+  const hostId = useMemo(() => {
+    if (!activeRoom) return '';
+    return resolveMatchHostId(players, activeRoom.isCreator ? student.id : undefined);
+  }, [activeRoom, players, student.id]);
+
+  const isHost = Boolean(activeRoom && hostId === student.id);
+
+  // Preview of Bragantine bots that will fill empty slots if fillWithBots is enabled
   const previewBots = useMemo(() => {
-    if (!activeRoom) return [];
+    if (!activeRoom || !fillWithBots) return [];
     const missing = Math.max(0, maxSlots - players.length);
     if (missing === 0) return [];
     return generateBragancaBots(
@@ -148,9 +176,28 @@ export function MultiplayerLobbyModal({
       players.map((p) => p.name),
       activeRoom.seed
     );
-  }, [activeRoom, maxSlots, players, student.worldId]);
+  }, [activeRoom, fillWithBots, maxSlots, players, student.worldId]);
 
   if (!isOpen) return null;
+
+  // Separate instant solo quick-play vs Bots (outside waiting rooms)
+  const handlePlaySoloVsBots = () => {
+    soundEngine.playTurboBoost();
+    const seed = Date.now();
+    const targetSlots = selectedMode === 'duel' ? 2 : 6;
+    const localInfo = studentToMultiplayerInfo(student, true, true);
+    const filledRoster = fillPlayersWithBots([localInfo], targetSlots, student.worldId, seed);
+    const code = `SOLO${String(seed).slice(-4)}`;
+    onStartMultiplayer({
+      mode: selectedMode,
+      roomCode: code,
+      channelName: buildRoomChannelName(selectedMode, code),
+      isPublic: false,
+      hostId: student.id,
+      players: filledRoster,
+      seed,
+    });
+  };
 
   const handleJoinPublic = () => {
     soundEngine.playCheckpoint();
@@ -158,6 +205,7 @@ export function MultiplayerLobbyModal({
       mode: selectedMode,
       code: 'PUBLIC',
       isPublic: true,
+      isCreator: false,
       seed: Date.now(),
     });
   };
@@ -169,6 +217,7 @@ export function MultiplayerLobbyModal({
       mode: selectedMode,
       code,
       isPublic: false,
+      isCreator: true,
       seed: Date.now(),
     });
   };
@@ -181,6 +230,7 @@ export function MultiplayerLobbyModal({
       mode: selectedMode,
       code: clean,
       isPublic: false,
+      isCreator: false,
       seed: Date.now(),
     });
   };
@@ -190,18 +240,24 @@ export function MultiplayerLobbyModal({
     lobbyRef.current = null;
     setActiveRoom(null);
     setPlayers([]);
-    setCountdown(null);
+    setCountdownTargetMs(null);
+    setCountdownDisplay(null);
   };
 
-  const handleStartNowWithBots = () => {
-    if (!activeRoom) return;
-    const filledRoster = fillPlayersWithBots(
-      players,
-      maxSlots,
-      student.worldId,
-      activeRoom.seed
-    );
-    lobbyRef.current?.triggerStartMatch(filledRoster);
+  const handleToggleReady = () => {
+    const next = !myReady;
+    setMyReady(next);
+    soundEngine.playClick();
+    lobbyRef.current?.setLocalReady(next);
+  };
+
+  const handleHostStartNow = () => {
+    if (!activeRoom || !isHost || countdownTargetMs !== null) return;
+    const roster = fillWithBots
+      ? fillPlayersWithBots(players, maxSlots, student.worldId, activeRoom.seed)
+      : players;
+    if (activeRoom.mode === 'duel' && roster.length < 2) return;
+    lobbyRef.current?.triggerSynchronizedStart(roster, 3000);
   };
 
   const handleCopyCode = () => {
@@ -216,10 +272,32 @@ export function MultiplayerLobbyModal({
   };
 
   const missingSlots = Math.max(0, maxSlots - players.length);
+  const duelNeedsOpponent =
+    Boolean(activeRoom && activeRoom.mode === 'duel' && !fillWithBots && players.length < 2);
 
   return (
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/85 p-3 sm:p-5">
-      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-cyan-500/40 bg-slate-900 shadow-2xl">
+      <div className="relative flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-cyan-500/40 bg-slate-900 shadow-2xl">
+        {/* Synchronized 3-2-1-VAI Countdown Overlay */}
+        {countdownDisplay && (
+          <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/88 backdrop-blur-md">
+            <p className="text-xs font-extrabold uppercase tracking-widest text-cyan-300">
+              Partida Sincronizada · Todos Prontos!
+            </p>
+            <div
+              key={countdownDisplay}
+              className={`mt-3 font-display text-7xl sm:text-8xl font-black tracking-tight drop-shadow-[0_0_28px_rgba(34,211,238,0.65)] ${
+                countdownDisplay === 'VAI!' ? 'text-emerald-400 scale-110' : 'text-amber-300'
+              }`}
+            >
+              {countdownDisplay}
+            </div>
+            <p className="mt-3 text-xs font-semibold text-slate-300">
+              Preparando a arena para todos os jogadores...
+            </p>
+          </div>
+        )}
+
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -272,8 +350,8 @@ export function MultiplayerLobbyModal({
                       Corrida de Kart PA-458
                     </h3>
                     <p className="mt-1 text-xs text-slate-300">
-                      Dispute lado a lado no manguezal até a Praia de Ajuruteua com drift, posição ao
-                      vivo e bônus no pódio (+80/+50/+30 Coins).
+                      Dispute lado a lado no manguezal até a Praia de Ajuruteua com drift, pódio
+                      sincronizado e bônus (+80/+50/+30 Coins).
                     </p>
                   </button>
 
@@ -303,6 +381,16 @@ export function MultiplayerLobbyModal({
                 </div>
               </div>
 
+              {/* Separate Instant Solo Play vs Bots (outside rooms) */}
+              <button
+                type="button"
+                onClick={handlePlaySoloVsBots}
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 via-teal-400 to-cyan-400 px-5 py-3 font-display text-sm font-black text-slate-950 shadow-lg hover:brightness-105 active:scale-[0.98]"
+              >
+                <Bot className="h-5 w-5" />
+                <span>🤖 Jogar Agora (Contra Bots)</span>
+              </button>
+
               {/* Step 2: Public Queue vs Private 4-Digit Room */}
               <div className="grid gap-3 sm:grid-cols-2 border-t border-slate-800 pt-5">
                 {/* Fila Pública */}
@@ -311,12 +399,12 @@ export function MultiplayerLobbyModal({
                     <div className="flex items-center gap-2 text-emerald-300">
                       <Globe className="h-4 w-4" />
                       <span className="font-display text-sm font-extrabold">
-                        Fila Pública Rápida
+                        Sala Pública Online
                       </span>
                     </div>
                     <p className="mt-1.5 text-xs text-slate-400">
-                      Jogue com colegas online — vagas vazias são completadas automaticamente por
-                      Bots de Bragança em 8s!
+                      Entre com outros alunos online sem pressa — a partida só começa quando o
+                      anfitrião apertar Iniciar!
                     </p>
                   </div>
                   <button
@@ -325,7 +413,7 @@ export function MultiplayerLobbyModal({
                     className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 font-display text-xs font-black text-slate-950 hover:bg-emerald-400 active:scale-[0.98]"
                   >
                     <Play className="h-4 w-4 fill-current" />
-                    <span>Entrar na Fila Pública</span>
+                    <span>Entrar na Sala Pública</span>
                   </button>
                 </div>
 
@@ -339,7 +427,7 @@ export function MultiplayerLobbyModal({
                       </span>
                     </div>
                     <p className="mt-1.5 text-xs text-slate-400">
-                      Crie um código para passar aos amigos ou digite o código de uma sala aberta.
+                      Crie um código para convidar amigos sem tempo limite até todos entrarem.
                     </p>
 
                     <div className="mt-3 flex items-center gap-2">
@@ -376,71 +464,98 @@ export function MultiplayerLobbyModal({
               </div>
             </div>
           ) : (
-            /* Active Waiting Lobby Room */
+            /* Active Waiting Lobby Room — Stays open indefinitely until Host starts */
             <div className="space-y-4">
               <div className="flex flex-col gap-3 rounded-2xl border border-cyan-500/40 bg-slate-950/90 p-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-xs font-bold text-cyan-300">
                     {activeRoom.mode === 'kart'
-                      ? 'Lobby · Corrida de Kart PA-458'
-                      : 'Lobby · Duelo Matemático 1v1'}
+                      ? 'Sala de Espera · Corrida de Kart PA-458'
+                      : 'Sala de Espera · Duelo Matemático 1v1'}
                   </p>
-                  <div className="mt-1 flex items-center gap-2.5">
-                    <span className="font-display text-lg font-extrabold text-white">
-                      {activeRoom.isPublic ? 'Fila Pública Aberta' : `Sala #${activeRoom.code}`}
-                    </span>
-                    {!activeRoom.isPublic && (
-                      <button
-                        type="button"
-                        onClick={handleCopyCode}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-sky-300 hover:bg-slate-700"
-                      >
-                        {copiedCode ? (
-                          <>
-                            <Check className="h-3 w-3 text-emerald-400" />
-                            <span>Copiado</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            <span>Copiar Código</span>
-                          </>
-                        )}
-                      </button>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
+                    {activeRoom.isPublic ? (
+                      <span className="font-display text-lg font-extrabold text-white">
+                        Sala Pública Aberta
+                      </span>
+                    ) : (
+                      <>
+                        <span className="rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 py-1 font-mono text-2xl font-black tracking-[0.22em] text-white">
+                          {activeRoom.code}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyCode}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-slate-800 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-700"
+                        >
+                          {copiedCode ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>Copiado!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copiar Código</span>
+                            </>
+                          )}
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <div className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-center">
-                    <p className="text-[10px] font-semibold text-slate-400">Online</p>
+                  <div className="rounded-xl border border-slate-800 bg-slate-900 px-3.5 py-2 text-center">
+                    <p className="text-[10px] font-semibold text-slate-400">Conectados</p>
                     <p className="font-mono text-base font-black text-emerald-400 tabular-nums">
                       {players.length}/{maxSlots}
                     </p>
                   </div>
-                  {countdown !== null && (
-                    <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-2 text-center">
-                      <p className="text-[10px] font-semibold text-amber-200">
-                        {missingSlots > 0 ? 'Auto-Bots em' : 'Início em'}
-                      </p>
-                      <p className="font-mono text-base font-black text-amber-300 tabular-nums">
-                        {countdown}s
-                      </p>
-                    </div>
-                  )}
+                  <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-center">
+                    <p className="text-[10px] font-semibold text-cyan-200">Início</p>
+                    <p className="text-xs font-black text-white">Manual</p>
+                  </div>
                 </div>
               </div>
 
-              {/* Connected Players + Auto-Fill Bot Preview Grid */}
+              {/* Host Bot-Fill Toggle */}
+              {isHost && (
+                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/75 px-4 py-3 hover:border-cyan-500/40">
+                  <div className="flex items-center gap-2.5">
+                    <Bot className="h-4 w-4 shrink-0 text-amber-300" />
+                    <div>
+                      <p className="text-xs font-extrabold text-white">
+                        🤖 Completar vagas vazias com Bots
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {fillWithBots
+                          ? missingSlots > 0
+                            ? `${missingSlots} ${missingSlots === 1 ? 'Bot de Bragança entrará' : 'Bots de Bragança entrarão'} ao iniciar.`
+                            : 'Sala lotada com jogadores reais!'
+                          : 'Apenas jogadores conectados participarão da partida.'}
+                      </p>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={fillWithBots}
+                    onChange={(e) => setFillWithBots(e.target.checked)}
+                    className="h-5 w-5 rounded border-slate-600 accent-cyan-400"
+                  />
+                </label>
+              )}
+
+              {/* Connected Players + Optional Bot Preview Grid */}
               <div>
                 <p className="flex items-center justify-between gap-1.5 text-xs font-bold text-slate-300">
                   <span className="inline-flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-sky-400" />
-                    <span>Grid da Partida (Fair Play Multi-Séries Ativo)</span>
+                    <span>Jogadores Conectados na Sala</span>
                   </span>
-                  {missingSlots > 0 && (
+                  {isHost && fillWithBots && missingSlots > 0 && (
                     <span className="text-[11px] font-semibold text-amber-300">
-                      +{missingSlots} {missingSlots === 1 ? 'Bot' : 'Bots'} se ninguém entrar
+                      +{missingSlots} {missingSlots === 1 ? 'Bot' : 'Bots'} ao iniciar
                     </span>
                   )}
                 </p>
@@ -449,6 +564,7 @@ export function MultiplayerLobbyModal({
                   {players.map((p) => {
                     const club = getJerseyConfig(p.equippedJersey);
                     const isMe = p.id === student.id;
+                    const isPlayerHost = p.id === hostId;
                     const botFlag = isBotPlayer(p);
                     return (
                       <div
@@ -481,45 +597,73 @@ export function MultiplayerLobbyModal({
                             {club ? ` · ${club.clubName}` : ''}
                           </p>
                         </div>
-                        <span className="text-xs font-bold text-emerald-400 shrink-0">Pronto</span>
+                        {isPlayerHost ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-300">
+                            <Crown className="h-3 w-3" />
+                            Anfitrião
+                          </span>
+                        ) : p.ready ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Pronto
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-[10px] font-bold text-slate-400">
+                            Na sala
+                          </span>
+                        )}
                       </div>
                     );
                   })}
 
-                  {/* Preview of Bragantine Bots queued for empty slots */}
-                  {previewBots.map((bot) => {
-                    const club = getJerseyConfig(bot.equippedJersey);
-                    return (
-                      <div
-                        key={bot.id}
-                        className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-700/80 bg-slate-950/45 p-3 opacity-85"
-                      >
+                  {/* Preview of Bragantine Bots (only when Host has Bots ON) */}
+                  {isHost &&
+                    previewBots.map((bot) => {
+                      const club = getJerseyConfig(bot.equippedJersey);
+                      return (
                         <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 font-display text-sm font-black text-white"
-                          style={{ backgroundColor: club ? club.primary : bot.avatarColor }}
+                          key={bot.id}
+                          className="flex items-center gap-3 rounded-2xl border border-dashed border-slate-700/80 bg-slate-950/45 p-3 opacity-80"
                         >
-                          {club ? club.shortTag : bot.name.charAt(0).toUpperCase()}
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 font-display text-sm font-black text-white"
+                            style={{ backgroundColor: club ? club.primary : bot.avatarColor }}
+                          >
+                            {club ? club.shortTag : bot.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-200">
+                              <span className="truncate">{bot.name}</span>
+                              <span className="shrink-0 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300">
+                                [BOT]
+                              </span>
+                            </p>
+                            <p className="truncate text-[11px] text-slate-400">
+                              {bot.grade} · {bot.school}
+                              {club ? ` · ${club.clubName}` : ''}
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-bold text-slate-400 shrink-0">
+                            Vaga livre
+                          </span>
                         </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="flex items-center gap-1.5 truncate text-sm font-bold text-slate-200">
-                            <span className="truncate">{bot.name}</span>
-                            <span className="shrink-0 rounded border border-slate-700 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-300">
-                              [BOT]
-                            </span>
-                          </p>
-                          <p className="truncate text-[11px] text-slate-400">
-                            {bot.grade} · {bot.school}
-                            {club ? ` · ${club.clubName}` : ''}
-                          </p>
-                        </div>
-                        <span className="text-[10px] font-bold text-slate-400 shrink-0">
-                          Pronto
-                        </span>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </div>
+
+              {/* Guest Waiting Status */}
+              {!isHost && (
+                <div className="rounded-2xl border border-sky-400/30 bg-sky-500/10 px-4 py-3 text-center text-xs font-bold text-sky-200">
+                  ⏳ Aguardando o anfitrião iniciar a partida...
+                </div>
+              )}
+
+              {duelNeedsOpponent && isHost && (
+                <p className="text-center text-xs font-semibold text-amber-300">
+                  Convide 1 amigo com o código acima ou ative &ldquo;Completar vagas vazias com Bots&rdquo; para iniciar o Duelo 1v1.
+                </p>
+              )}
 
               {/* Action Buttons */}
               <div className="flex flex-col-reverse gap-2.5 border-t border-slate-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -531,27 +675,30 @@ export function MultiplayerLobbyModal({
                   Trocar Sala / Modo
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleStartNowWithBots}
-                  className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-5 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-110 active:scale-[0.98]"
-                >
-                  {missingSlots > 0 ? (
-                    <>
-                      <Bot className="h-4 w-4" />
-                      <span>🤖 Jogar Agora (Completar com Bots)</span>
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-4 w-4 fill-current" />
-                      <span>
-                        {activeRoom.mode === 'kart'
-                          ? 'Iniciar Corrida Agora'
-                          : 'Iniciar Duelo 1v1 Agora'}
-                      </span>
-                    </>
-                  )}
-                </button>
+                {isHost ? (
+                  <button
+                    type="button"
+                    disabled={duelNeedsOpponent || countdownTargetMs !== null}
+                    onClick={handleHostStartNow}
+                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 px-6 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-110 active:scale-[0.98] disabled:opacity-45"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>▶️ Iniciar Partida Agora</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleToggleReady}
+                    className={`flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-display text-xs sm:text-sm font-black shadow-lg active:scale-[0.98] ${
+                      myReady
+                        ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                        : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{myReady ? '✅ Pronto! (Cancelar)' : '✅ Estou Pronto'}</span>
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -560,3 +707,4 @@ export function MultiplayerLobbyModal({
     </div>
   );
 }
+

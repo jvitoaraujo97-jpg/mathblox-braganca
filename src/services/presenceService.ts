@@ -1,32 +1,39 @@
 import { RealtimeChannel } from '@supabase/supabase-js';
-import { AvatarEmote, GradeLevel, MovementStyle, OnlinePlayerPresence } from '../types/game';
+import {
+  AvatarEmote,
+  GradeLevel,
+  MovementStyle,
+  OnlinePlayerPresence,
+  StudentProfile,
+} from '../types/game';
 import { getSupabaseClient } from './storageService';
 
 const CHANNEL_NAME = 'mathblox_social_plaza_v5';
 const SHARED_STORAGE_KEY = 'mathblox_plaza_presence_v5';
 const STALE_TIMEOUT_MS = 10000; // Auto-remove peers silent for > 10s
-const BROADCAST_MIN_INTERVAL_MS = 66; // Controlled 15 Hz rate (every ~66ms)
+const BROADCAST_MIN_INTERVAL_MS = 200; // Optimized 5 Hz rate (every 200ms) for large classrooms
 const HEARTBEAT_INTERVAL_MS = 4000; // Keep idle players alive within 10s window
 
 /**
- * Presence metadata payload (lightweight, only updated when profile/cosmetics change)
+ * Full Presence & 'avatar_appearance' cosmetic payload (all 4 slots + color + title + auraLevel)
  */
-interface PresenceProfileMeta {
+export interface PresenceProfileMeta {
   id: string;
   name: string;
   grade: GradeLevel;
   school: string;
+  avatarColor: string;
   equippedJersey: string | null;
   equippedHat: string | null;
   equippedBack: string | null;
   equippedAura: string | null;
   equippedTitle: string | null;
-  avatarColor: string;
+  auraLevel: number;
   auraPower: number;
 }
 
 /**
- * Controlled 15 Hz Broadcast kinematic payload ('player_state')
+ * Optimized 5 Hz Broadcast kinematic payload ('player_state')
  */
 interface PlayerStateBroadcast {
   id: string;
@@ -35,6 +42,8 @@ interface PlayerStateBroadcast {
   z: number;
   rotY: number;
   isDriving: boolean;
+  isWheelie: boolean;
+  isJumping: boolean;
   vehicleType: string | null;
   drivingVehicleId: string | null;
   isFarmingAura: boolean;
@@ -44,10 +53,63 @@ interface PlayerStateBroadcast {
   chatMessage: string | null;
   chatTimestamp: number;
   auraPower: number;
+  auraLevel: number;
   equippedTitle: string | null;
 }
 
+export function computeAuraLevel(auraPower?: number): number {
+  return Math.max(1, Math.floor((auraPower || 0) / 100) + 1);
+}
+
+export function computeAppearanceHash(p: {
+  equippedJersey?: string | null;
+  equippedHat?: string | null;
+  equippedBack?: string | null;
+  equippedAura?: string | null;
+  avatarColor?: string | null;
+}): string {
+  return `${p.equippedJersey || ''}|${p.equippedHat || ''}|${p.equippedBack || ''}|${p.equippedAura || ''}|${p.avatarColor || ''}`;
+}
+
 type PresenceCallback = (players: OnlinePlayerPresence[]) => void;
+
+let activePresenceManager: PlazaPresenceManager | null = null;
+
+/**
+ * Global helper so StudentHub / AvatarShop3D can immediately broadcast cosmetic updates
+ * to all connected peers in the Social Plaza.
+ */
+export function updatePresenceAppearance(updatedStudent: StudentProfile): void {
+  if (activePresenceManager) {
+    activePresenceManager.updateAppearance(updatedStudent);
+    return;
+  }
+  // Even if PlazaPresenceManager is temporarily unmounted (e.g. inside Wardrobe tab),
+  // broadcast the appearance update over cross-tab BroadcastChannel for immediate local sync.
+  if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+    try {
+      const bc = new BroadcastChannel(CHANNEL_NAME);
+      const meta: PresenceProfileMeta = {
+        id: updatedStudent.id,
+        name: updatedStudent.name,
+        grade: updatedStudent.grade,
+        school: updatedStudent.school,
+        avatarColor: updatedStudent.avatarColor,
+        equippedJersey: updatedStudent.equippedJersey ?? null,
+        equippedHat: updatedStudent.equippedHat ?? null,
+        equippedBack: updatedStudent.equippedBack ?? null,
+        equippedAura: updatedStudent.equippedAura ?? null,
+        equippedTitle: updatedStudent.equippedTitle ?? null,
+        auraLevel: computeAuraLevel(updatedStudent.auraPower),
+        auraPower: updatedStudent.auraPower ?? 0,
+      };
+      bc.postMessage({ type: 'avatar_appearance', meta });
+      bc.close();
+    } catch {
+      // Ignore closed/sandbox channel
+    }
+  }
+}
 
 export class PlazaPresenceManager {
   private localPlayer: OnlinePlayerPresence;
@@ -64,27 +126,34 @@ export class PlazaPresenceManager {
   private isSubscribed = false;
 
   constructor(initialPlayer: OnlinePlayerPresence, onUpdate: PresenceCallback) {
-    this.localPlayer = { ...initialPlayer, updatedAt: Date.now() };
+    this.localPlayer = {
+      ...initialPlayer,
+      auraLevel: initialPlayer.auraLevel ?? computeAuraLevel(initialPlayer.auraPower),
+      updatedAt: Date.now(),
+    };
     this.onUpdate = onUpdate;
   }
 
   private buildProfileMeta(): PresenceProfileMeta {
+    const auraPower = this.localPlayer.auraPower ?? 0;
     return {
       id: this.localPlayer.id,
       name: this.localPlayer.name,
       grade: this.localPlayer.grade,
       school: this.localPlayer.school,
+      avatarColor: this.localPlayer.avatarColor,
       equippedJersey: this.localPlayer.equippedJersey ?? null,
       equippedHat: this.localPlayer.equippedHat ?? null,
       equippedBack: this.localPlayer.equippedBack ?? null,
       equippedAura: this.localPlayer.equippedAura ?? null,
       equippedTitle: this.localPlayer.equippedTitle ?? null,
-      avatarColor: this.localPlayer.avatarColor,
-      auraPower: this.localPlayer.auraPower ?? 0,
+      auraLevel: this.localPlayer.auraLevel ?? computeAuraLevel(auraPower),
+      auraPower,
     };
   }
 
   private buildStatePayload(): PlayerStateBroadcast {
+    const auraPower = this.localPlayer.auraPower ?? 0;
     return {
       id: this.localPlayer.id,
       x: Number(this.localPlayer.x.toFixed(3)),
@@ -92,6 +161,8 @@ export class PlazaPresenceManager {
       z: Number(this.localPlayer.z.toFixed(3)),
       rotY: Number(this.localPlayer.rotY.toFixed(3)),
       isDriving: Boolean(this.localPlayer.isDriving || this.localPlayer.drivingVehicleId),
+      isWheelie: Boolean(this.localPlayer.isWheelie),
+      isJumping: Boolean(this.localPlayer.isJumping || this.localPlayer.y > 0.15),
       vehicleType: this.localPlayer.vehicleType ?? null,
       drivingVehicleId: this.localPlayer.drivingVehicleId ?? null,
       isFarmingAura: Boolean(this.localPlayer.isFarmingAura),
@@ -100,20 +171,24 @@ export class PlazaPresenceManager {
       emoteTimestamp: this.localPlayer.emoteTimestamp || 0,
       chatMessage: this.localPlayer.chatMessage ?? null,
       chatTimestamp: this.localPlayer.chatTimestamp || 0,
-      auraPower: this.localPlayer.auraPower ?? 0,
+      auraPower,
+      auraLevel: this.localPlayer.auraLevel ?? computeAuraLevel(auraPower),
       equippedTitle: this.localPlayer.equippedTitle ?? null,
     };
   }
 
-  private hasStateChanged(next: PlayerStateBroadcast): boolean {
+  private hasMovementOrStateChanged(next: PlayerStateBroadcast): {
+    moved: boolean;
+    stateChanged: boolean;
+  } {
     const prev = this.lastSentState;
-    if (!prev) return true;
-    return (
-      Math.abs(next.x - prev.x) > 0.015 ||
-      Math.abs(next.y - prev.y) > 0.015 ||
-      Math.abs(next.z - prev.z) > 0.015 ||
-      Math.abs(next.rotY - prev.rotY) > 0.02 ||
+    if (!prev) return { moved: true, stateChanged: true };
+    const posDelta = Math.hypot(next.x - prev.x, next.y - prev.y, next.z - prev.z);
+    const moved = posDelta > 0.05 || Math.abs(next.rotY - prev.rotY) > 0.05;
+    const stateChanged =
       next.isDriving !== prev.isDriving ||
+      next.isWheelie !== prev.isWheelie ||
+      next.isJumping !== prev.isJumping ||
       next.vehicleType !== prev.vehicleType ||
       next.drivingVehicleId !== prev.drivingVehicleId ||
       next.isFarmingAura !== prev.isFarmingAura ||
@@ -122,11 +197,59 @@ export class PlazaPresenceManager {
       next.chatMessage !== prev.chatMessage ||
       next.chatTimestamp !== prev.chatTimestamp ||
       next.auraPower !== prev.auraPower ||
-      next.equippedTitle !== prev.equippedTitle
-    );
+      next.equippedTitle !== prev.equippedTitle;
+    return { moved, stateChanged };
+  }
+
+  /**
+   * Explicitly updates Presence metadata AND immediately broadcasts 'avatar_appearance'
+   * whenever the local student changes any wardrobe item / costume / aura / color.
+   */
+  public updateAppearance(updatedStudent: StudentProfile): void {
+    this.localPlayer = {
+      ...this.localPlayer,
+      name: updatedStudent.name,
+      grade: updatedStudent.grade,
+      school: updatedStudent.school,
+      avatarColor: updatedStudent.avatarColor,
+      equippedJersey: updatedStudent.equippedJersey ?? null,
+      equippedHat: updatedStudent.equippedHat ?? null,
+      equippedBack: updatedStudent.equippedBack ?? null,
+      equippedAura: updatedStudent.equippedAura ?? null,
+      equippedTitle: updatedStudent.equippedTitle ?? null,
+      auraPower: updatedStudent.auraPower ?? this.localPlayer.auraPower ?? 0,
+      auraLevel: computeAuraLevel(updatedStudent.auraPower ?? this.localPlayer.auraPower),
+      movementStyle: updatedStudent.movementStyle ?? this.localPlayer.movementStyle ?? 'classic',
+      updatedAt: Date.now(),
+    };
+    const meta = this.buildProfileMeta();
+    this.lastMetaHash = JSON.stringify(meta);
+    this.sendAppearanceMeta(meta);
+    this.writeSharedStorage();
+  }
+
+  private sendAppearanceMeta(meta: PresenceProfileMeta): void {
+    if (this.bc) {
+      try {
+        this.bc.postMessage({ type: 'avatar_appearance', meta });
+      } catch {
+        // Ignore closed channel
+      }
+    }
+    if (this.supaChannel && this.isSubscribed) {
+      void this.supaChannel.track(meta).catch(() => {});
+      void this.supaChannel
+        .send({
+          type: 'broadcast',
+          event: 'avatar_appearance',
+          payload: meta,
+        })
+        .catch(() => {});
+    }
   }
 
   public start(): void {
+    activePresenceManager = this;
     this.readSharedStorage();
 
     // Instant cross-tab sync for local multi-tab testing
@@ -141,7 +264,11 @@ export class PlazaPresenceManager {
           id?: string;
         };
         if (!msg) return;
-        if (msg.type === 'presence:meta' && msg.meta && msg.meta.id !== this.localPlayer.id) {
+        if (
+          (msg.type === 'avatar_appearance' || msg.type === 'presence:meta') &&
+          msg.meta &&
+          msg.meta.id !== this.localPlayer.id
+        ) {
           this.mergePeerMeta(msg.meta);
           this.emit();
         } else if (
@@ -178,7 +305,7 @@ export class PlazaPresenceManager {
       window.addEventListener('storage', this.onStorageBound);
     }
 
-    // Supabase Realtime: Separate Presence (Profile Metadata) + Broadcast ('player_state' at 15 Hz)
+    // Supabase Realtime: Full Cosmetic Presence + 'avatar_appearance' + 5 Hz 'player_state'
     const supabase = getSupabaseClient();
     if (supabase) {
       this.supaChannel = supabase.channel(CHANNEL_NAME, {
@@ -211,9 +338,25 @@ export class PlazaPresenceManager {
           }
           this.emit();
         })
+        .on('presence', { event: 'join' }, ({ newPresences }) => {
+          // When a new classmate enters the Plaza, proactively share our full appearance & position
+          const hasRemoteJoin = Array.isArray(newPresences)
+            ? newPresences.some((p) => (p as Partial<PresenceProfileMeta>)?.id !== this.localPlayer.id)
+            : false;
+          if (hasRemoteJoin) {
+            this.broadcastFullMetaAndState(false);
+          }
+        })
         .on('presence', { event: 'leave' }, ({ key }) => {
           if (key && key !== this.localPlayer.id) {
             this.peers.delete(key);
+            this.emit();
+          }
+        })
+        .on('broadcast', { event: 'avatar_appearance' }, ({ payload }) => {
+          const meta = payload as PresenceProfileMeta;
+          if (meta && meta.id && meta.id !== this.localPlayer.id) {
+            this.mergePeerMeta(meta);
             this.emit();
           }
         })
@@ -230,6 +373,7 @@ export class PlazaPresenceManager {
             const meta = this.buildProfileMeta();
             this.lastMetaHash = JSON.stringify(meta);
             await this.supaChannel.track(meta);
+            this.sendAppearanceMeta(meta);
             this.broadcastFullMetaAndState(true);
           }
         });
@@ -258,6 +402,8 @@ export class PlazaPresenceManager {
   private mergePeerMeta(meta: PresenceProfileMeta): void {
     const existing = this.peers.get(meta.id);
     const now = Date.now();
+    const auraPower = meta.auraPower ?? existing?.auraPower ?? 0;
+    const auraLevel = meta.auraLevel ?? computeAuraLevel(auraPower);
     if (existing) {
       this.peers.set(meta.id, {
         ...existing,
@@ -270,7 +416,8 @@ export class PlazaPresenceManager {
         equippedBack: meta.equippedBack ?? null,
         equippedAura: meta.equippedAura ?? null,
         equippedTitle: meta.equippedTitle ?? null,
-        auraPower: meta.auraPower ?? existing.auraPower ?? 0,
+        auraPower,
+        auraLevel,
         updatedAt: now,
       });
     } else {
@@ -285,10 +432,13 @@ export class PlazaPresenceManager {
         equippedBack: meta.equippedBack ?? null,
         equippedAura: meta.equippedAura ?? null,
         equippedTitle: meta.equippedTitle ?? null,
-        auraPower: meta.auraPower ?? 0,
+        auraPower,
+        auraLevel,
         movementStyle: 'classic',
         isFarmingAura: false,
         isDriving: false,
+        isWheelie: false,
+        isJumping: false,
         vehicleType: null,
         drivingVehicleId: null,
         x: 0,
@@ -309,8 +459,7 @@ export class PlazaPresenceManager {
     const existing = this.peers.get(st.id);
     const now = Date.now();
     if (existing) {
-      const moved =
-        Math.hypot(st.x - existing.x, st.z - existing.z) > 0.03;
+      const moved = Math.hypot(st.x - existing.x, st.z - existing.z) > 0.04;
       this.peers.set(st.id, {
         ...existing,
         x: st.x,
@@ -318,6 +467,8 @@ export class PlazaPresenceManager {
         z: st.z,
         rotY: st.rotY,
         isDriving: st.isDriving,
+        isWheelie: Boolean(st.isWheelie),
+        isJumping: Boolean(st.isJumping),
         vehicleType: st.vehicleType,
         drivingVehicleId: st.drivingVehicleId,
         isFarmingAura: st.isFarmingAura,
@@ -327,6 +478,7 @@ export class PlazaPresenceManager {
         chatMessage: st.chatMessage,
         chatTimestamp: st.chatTimestamp || existing.chatTimestamp,
         auraPower: st.auraPower ?? existing.auraPower,
+        auraLevel: st.auraLevel ?? existing.auraLevel ?? computeAuraLevel(st.auraPower),
         equippedTitle: st.equippedTitle ?? existing.equippedTitle,
         isMoving: moved,
         updatedAt: now,
@@ -344,9 +496,12 @@ export class PlazaPresenceManager {
         equippedAura: null,
         equippedTitle: st.equippedTitle ?? null,
         auraPower: st.auraPower ?? 0,
+        auraLevel: st.auraLevel ?? computeAuraLevel(st.auraPower),
         movementStyle: st.movementStyle || 'classic',
         isFarmingAura: st.isFarmingAura,
         isDriving: st.isDriving,
+        isWheelie: Boolean(st.isWheelie),
+        isJumping: Boolean(st.isJumping),
         vehicleType: st.vehicleType,
         drivingVehicleId: st.drivingVehicleId,
         x: st.x,
@@ -364,45 +519,41 @@ export class PlazaPresenceManager {
   }
 
   /**
-   * Called every frame or on state change; throttles kinematic Broadcast to 15 Hz (66ms)
-   * and only sends when state changed (or 4s keepalive heartbeat).
+   * Throttles kinematic Broadcast to 5 Hz (200ms) and only sends when movement > 0.05
+   * or an explicit state change (jump / wheelie / vehicle / emote / chat) occurs.
+   * Any cosmetic/profile change immediately updates Presence + broadcasts 'avatar_appearance'.
    */
   public updateLocal(patch: Partial<OnlinePlayerPresence>, forceImmediate = false): void {
     const now = Date.now();
     this.localPlayer = {
       ...this.localPlayer,
       ...patch,
+      auraLevel:
+        patch.auraLevel ??
+        computeAuraLevel(patch.auraPower ?? this.localPlayer.auraPower),
       updatedAt: now,
     };
 
-    // 1. Update Presence metadata ONLY when profile/cosmetics actually changed
+    // 1. Update Presence metadata + broadcast 'avatar_appearance' immediately when cosmetics change
     const meta = this.buildProfileMeta();
     const metaHash = JSON.stringify(meta);
     if (metaHash !== this.lastMetaHash) {
       this.lastMetaHash = metaHash;
-      if (this.supaChannel && this.isSubscribed) {
-        void this.supaChannel.track(meta).catch(() => {});
-      }
-      if (this.bc) {
-        try {
-          this.bc.postMessage({ type: 'presence:meta', meta });
-        } catch {
-          // Ignore closed channel
-        }
-      }
+      this.sendAppearanceMeta(meta);
     }
 
-    // 2. Controlled 15 Hz (66ms) Broadcast for kinematic state ('player_state')
+    // 2. Optimized 5 Hz (200ms) Broadcast for kinematic state ('player_state')
+    const nextState = this.buildStatePayload();
+    const { moved, stateChanged } = this.hasMovementOrStateChanged(nextState);
     const elapsedSinceLast = now - this.lastBroadcastAt;
-    if (!forceImmediate && elapsedSinceLast < BROADCAST_MIN_INTERVAL_MS) {
+    const needsHeartbeat = elapsedSinceLast >= HEARTBEAT_INTERVAL_MS;
+
+    // Allow immediate send on discrete state changes (jump/wheelie/vehicle/emote/chat)
+    if (!forceImmediate && !stateChanged && elapsedSinceLast < BROADCAST_MIN_INTERVAL_MS) {
       return;
     }
 
-    const nextState = this.buildStatePayload();
-    const changed = this.hasStateChanged(nextState);
-    const needsHeartbeat = elapsedSinceLast >= HEARTBEAT_INTERVAL_MS;
-
-    if (!forceImmediate && !changed && !needsHeartbeat) {
+    if (!forceImmediate && !moved && !stateChanged && !needsHeartbeat) {
       return;
     }
 
@@ -420,23 +571,8 @@ export class PlazaPresenceManager {
     if (includeStorage) {
       this.writeSharedStorage();
     }
-    if (this.bc) {
-      try {
-        this.bc.postMessage({ type: 'presence:meta', meta });
-        this.bc.postMessage({ type: 'player_state', state });
-      } catch {
-        // Ignore closed channel
-      }
-    }
-    if (this.supaChannel && this.isSubscribed) {
-      this.supaChannel
-        .send({
-          type: 'broadcast',
-          event: 'player_state',
-          payload: state,
-        })
-        .catch(() => {});
-    }
+    this.sendAppearanceMeta(meta);
+    this.sendStateBroadcast(state);
   }
 
   private sendStateBroadcast(state: PlayerStateBroadcast): void {
@@ -500,6 +636,9 @@ export class PlazaPresenceManager {
   }
 
   public stop(): void {
+    if (activePresenceManager === this) {
+      activePresenceManager = null;
+    }
     if (this.cleanupTimer !== null) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = null;

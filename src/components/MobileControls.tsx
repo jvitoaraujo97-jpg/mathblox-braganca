@@ -1,4 +1,4 @@
-import { ArrowUp, Camera } from 'lucide-react';
+import { ArrowUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 export interface MobileInputState {
@@ -10,15 +10,13 @@ export interface MobileInputState {
 
 interface MobileControlsProps {
   inputRef: React.MutableRefObject<MobileInputState>;
-  onRotateCameraStep: () => void;
+  onRotateCameraStep?: () => void;
   hideCameraButton?: boolean;
   hideJumpButton?: boolean;
 }
 
 export function MobileControls({
   inputRef,
-  onRotateCameraStep,
-  hideCameraButton = false,
   hideJumpButton = false,
 }: MobileControlsProps) {
   const baseRef = useRef<HTMLDivElement>(null);
@@ -85,7 +83,7 @@ export function MobileControls({
 
   return (
     <>
-      {/* Left: Virtual Analog Joystick in Mandatory Bottom Safe Zone (bottom: calc(108px + safe-area), left: 20px) */}
+      {/* Left: Virtual Analog Joystick in Mandatory Bottom Safe Zone (left: 16px, bottom: calc(108px + safe-area)) */}
       <div
         ref={baseRef}
         onPointerDown={(e) => {
@@ -111,10 +109,10 @@ export function MobileControls({
         }}
         style={{
           bottom: 'calc(108px + env(safe-area-inset-bottom))',
-          left: '20px',
+          left: '16px',
         }}
         className={`pointer-events-auto touch-none-select fixed z-50 flex items-center justify-center rounded-full border-2 border-white/25 bg-slate-950/50 shadow-lg ${
-          isPortrait ? 'h-[106px] w-[106px]' : 'h-[116px] w-[116px]'
+          isPortrait ? 'h-[104px] w-[104px]' : 'h-[114px] w-[114px]'
         }`}
         aria-label="Joystick virtual de movimento"
       >
@@ -129,26 +127,7 @@ export function MobileControls({
         />
       </div>
 
-      {/* Discreet Mid-Right Camera Rotate Button (completely separated from Jump button) */}
-      {!hideCameraButton && (
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.stopPropagation();
-          }}
-          onClick={(e) => {
-            e.stopPropagation();
-            onRotateCameraStep();
-          }}
-          className="pointer-events-auto fixed right-[18px] top-1/2 -translate-y-1/2 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-slate-950/60 text-sky-300 shadow-md backdrop-blur-sm active:scale-95 transition-transform"
-          aria-label="Girar câmera"
-          title="Girar câmera"
-        >
-          <Camera className="h-5 w-5" />
-        </button>
-      )}
-
-      {/* Right: Isolated High-Contrast JUMP Button (68px portrait / 72px landscape, z-60, Bottom Safe Zone >= 112px) */}
+      {/* Right: Isolated High-Contrast JUMP Button (right: 16px, bottom: calc(108px + safe-area)) */}
       {!hideJumpButton && (
         <button
           type="button"
@@ -168,8 +147,8 @@ export function MobileControls({
             setJumpActive(false);
           }}
           style={{
-            bottom: 'calc(112px + env(safe-area-inset-bottom))',
-            right: '20px',
+            bottom: 'calc(108px + env(safe-area-inset-bottom))',
+            right: '16px',
           }}
           className={`pointer-events-auto touch-none-select fixed z-[60] flex flex-col items-center justify-center rounded-full border-4 border-emerald-200/90 text-white shadow-2xl transition-transform ${
             isPortrait ? 'h-[68px] w-[68px]' : 'h-[72px] w-[72px]'
@@ -185,3 +164,4 @@ export function MobileControls({
     </>
   );
 }
+

@@ -21,7 +21,16 @@ import { recordActivityForMissions } from '../data/missionsAndTitles';
 import { getQuestionsForMode, recordAnsweredQuestion } from '../data/questionEngine';
 import { getDifficultyConfig, getWorldById } from '../data/worlds';
 import { createAnswerPadTexture } from '../game/textures';
-import { KartPeerState, MultiplayerMatchChannel } from '../services/multiplayerService';
+import {
+  BotRaceSnapshot,
+  KartPeerState,
+  MultiplayerMatchChannel,
+  OfficialPodiumEntry,
+  RaceBotsBroadcastPayload,
+  RaceOfficialPodiumPayload,
+  RacePlayerFinishedPayload,
+  resolveMatchHostId,
+} from '../services/multiplayerService';
 import {
   createKartBotSimState,
   isBotPlayer,
@@ -375,6 +384,7 @@ export function VehicleRallyGame({
     mpRank: number;
     mpTotal: number;
     mpBonusCoins: number;
+    mpPodiumFinalized: boolean;
     mpStandings: Array<{
       id: string;
       name: string;
@@ -383,6 +393,7 @@ export function VehicleRallyGame({
       finished: boolean;
       finishTime: number | null;
       isMe: boolean;
+      rank: number;
     }>;
   }>({
     gateIndex: 0,
@@ -404,6 +415,7 @@ export function VehicleRallyGame({
     mpRank: 1,
     mpTotal: multiplayerSession ? Math.max(1, multiplayerSession.players.length) : 1,
     mpBonusCoins: 0,
+    mpPodiumFinalized: true,
     mpStandings: [],
   });
 
@@ -495,8 +507,25 @@ export function VehicleRallyGame({
     const peerRight = new THREE.Vector3();
     let mpChannel: MultiplayerMatchChannel<KartPeerState> | null = null;
     let mpBroadcastTick = 0;
+    let mpBotsBroadcastTick = 0;
+    let mpPodiumBroadcastTick = 0;
     let mpBonusAwarded = 0;
-    let myFinishTime: number | undefined;
+    let myFinishTimeMs: number | null = null;
+
+    // Host-Authoritative Race Control (Room Creator or lowest alphabetical human ID)
+    const matchHostId = multiplayerSession
+      ? resolveMatchHostId(multiplayerSession.players, multiplayerSession.hostId)
+      : student.id;
+    const isHost = !multiplayerSession || matchHostId === student.id;
+
+    // Authoritative Finish Registry (managed by Host, synced to all clients via 'race_official_podium')
+    const officialFinishers = new Map<
+      string,
+      { id: string; name: string; grade: string; isBot: boolean; finishTimeMs: number; correctCount?: number }
+    >();
+    let firstFinisherHostMs: number | null = null;
+    let officialPodium: RaceOfficialPodiumPayload | null = null;
+    let finishRebroadcastTimer: number | null = null;
 
     const ensurePeerKart = (
       peerState: KartPeerState,
@@ -504,7 +533,13 @@ export function VehicleRallyGame({
     ) => {
       const existing = mpPeers.get(peerState.id);
       if (existing) {
-        existing.state = peerState;
+        existing.state = {
+          ...existing.state,
+          ...peerState,
+          // Never regress finished state once crossed
+          finished: existing.state.finished || peerState.finished,
+          finishTime: existing.state.finishTime ?? peerState.finishTime,
+        };
         existing.lastSeen = performance.now();
         return existing;
       }
@@ -512,11 +547,17 @@ export function VehicleRallyGame({
         peerState.avatarColor || '#38bdf8',
         peerState.equippedHat ?? null,
         peerState.equippedJersey ?? null,
-        'sport_kart'
+        'sport_kart',
+        undefined,
+        undefined,
+        peerState.equippedBack ?? null,
+        peerState.equippedAura ?? null
       );
       const label = createKartLabelSprite(peerState.name, peerState.grade);
       pRig.root.add(label);
       scene.add(pRig.root);
+      // ONLY Host simulates bots locally! Non-host clients render bots strictly from Host's 5 Hz broadcast.
+      const shouldSimulateBotLocally = Boolean(botOptions?.isBot && isHost);
       const entry: PeerKartEntry = {
         rig: pRig,
         state: peerState,
@@ -526,7 +567,7 @@ export function VehicleRallyGame({
         curYaw: peerState.rotY,
         lastSeen: performance.now(),
         isBot: botOptions?.isBot ?? false,
-        botSim: botOptions?.isBot
+        botSim: shouldSimulateBotLocally && botOptions
           ? createKartBotSimState(
               peerState.id,
               botOptions.slotIdx,
@@ -540,8 +581,105 @@ export function VehicleRallyGame({
       return entry;
     };
 
+    const buildAndBroadcastOfficialPodium = (
+      currentElapsedSec: number,
+      currentKartS: number,
+      currentCorrectCount: number,
+      forceSend = false
+    ) => {
+      if (!isHost || !multiplayerSession) return;
+      const nowElapsedMs = Math.round(currentElapsedSec * 1000);
+
+      // Register local host if finished
+      if (myFinishTimeMs !== null && !officialFinishers.has(student.id)) {
+        officialFinishers.set(student.id, {
+          id: student.id,
+          name: student.name,
+          grade: student.grade,
+          isBot: false,
+          finishTimeMs: myFinishTimeMs,
+          correctCount: currentCorrectCount,
+        });
+        if (firstFinisherHostMs === null) firstFinisherHostMs = nowElapsedMs;
+      }
+
+      // Register any finished peers/bots with real finish times
+      for (const p of mpPeers.values()) {
+        if (p.state.finished && p.state.finishTime !== null && !officialFinishers.has(p.state.id)) {
+          officialFinishers.set(p.state.id, {
+            id: p.state.id,
+            name: p.state.name,
+            grade: p.state.grade,
+            isBot: Boolean(p.isBot),
+            finishTimeMs: Math.round(p.state.finishTime * 1000),
+          });
+          if (firstFinisherHostMs === null) firstFinisherHostMs = nowElapsedMs;
+        }
+      }
+
+      if (firstFinisherHostMs === null && !forceSend) return;
+
+      // Build unified standings across ALL racers (Host + Human Peers + Bots)
+      const rawEntries: Array<Omit<OfficialPodiumEntry, 'rank'>> = [];
+
+      const hostFin = officialFinishers.get(student.id);
+      rawEntries.push({
+        id: student.id,
+        name: student.name,
+        grade: student.grade,
+        isBot: false,
+        progress: hostFin ? finishS : currentKartS,
+        finished: Boolean(hostFin),
+        finishTimeMs: hostFin ? hostFin.finishTimeMs : null,
+        correctCount: hostFin?.correctCount ?? currentCorrectCount,
+      });
+
+      for (const p of mpPeers.values()) {
+        const fin = officialFinishers.get(p.state.id);
+        rawEntries.push({
+          id: p.state.id,
+          name: p.state.name,
+          grade: p.state.grade,
+          isBot: Boolean(p.isBot),
+          progress: fin ? finishS : p.state.s,
+          finished: Boolean(fin),
+          finishTimeMs: fin ? fin.finishTimeMs : null,
+          correctCount: fin?.correctCount,
+        });
+      }
+
+      rawEntries.sort((a, b) => {
+        if (a.finished && b.finished) {
+          return (a.finishTimeMs ?? 9999999) - (b.finishTimeMs ?? 9999999);
+        }
+        if (a.finished) return -1;
+        if (b.finished) return 1;
+        // Unfinished racers are ALWAYS ordered by real distance traveled (never fake time)
+        return b.progress - a.progress;
+      });
+
+      const allFinished = rawEntries.every((r) => r.finished);
+      const elapsedAfterFirstMs =
+        firstFinisherHostMs !== null ? Math.max(0, nowElapsedMs - firstFinisherHostMs) : 0;
+      const finalized = allFinished || (firstFinisherHostMs !== null && elapsedAfterFirstMs >= 15000);
+
+      const standings: OfficialPodiumEntry[] = rawEntries.map((r, idx) => ({
+        ...r,
+        rank: idx + 1,
+      }));
+
+      const payload: RaceOfficialPodiumPayload = {
+        hostId: matchHostId,
+        finalized,
+        firstFinishElapsedMs: firstFinisherHostMs,
+        standings,
+      };
+      officialPodium = payload;
+      mpChannel?.sendEvent<RaceOfficialPodiumPayload>('race_official_podium', payload);
+    };
+
     if (multiplayerSession) {
-      // Pre-spawn connected room players (humans + auto-filled Bragantine bots) along starting grid
+      // Pre-spawn connected room players (humans + bots) along starting grid
       let slotIdx = 0;
       multiplayerSession.players.forEach((p) => {
         if (p.id === student.id) return;
@@ -556,6 +694,8 @@ export function VehicleRallyGame({
             avatarColor: p.avatarColor,
             equippedHat: p.equippedHat,
             equippedJersey: p.equippedJersey,
+            equippedBack: p.equippedBack ?? null,
+            equippedAura: p.equippedAura ?? null,
             s: gridS,
             lateral: gridLat,
             y: 0,
@@ -578,6 +718,67 @@ export function VehicleRallyGame({
           ensurePeerKart(incoming);
         }
       );
+
+      // Non-Host clients receive authoritative bot snapshots at 5 Hz from Host
+      mpChannel.onEvent<RaceBotsBroadcastPayload>('race_bots_state', (payload) => {
+        if (isHost || !payload || !Array.isArray(payload.bots)) return;
+        for (const b of payload.bots) {
+          const entry = mpPeers.get(b.id);
+          if (entry && entry.isBot) {
+            entry.state.s = b.progress;
+            entry.state.lateral = b.lateral;
+            entry.state.speed = b.speed;
+            entry.state.rotY = b.rotY;
+            entry.state.finished = b.finished;
+            entry.state.finishTime = b.finishTimeMs !== null ? b.finishTimeMs / 1000 : null;
+            entry.lastSeen = performance.now();
+          }
+        }
+      });
+
+      // Host receives human finish reports and immediately broadcasts updated official podium
+      mpChannel.onEvent<RacePlayerFinishedPayload>('race_player_finished', (payload) => {
+        if (!payload || !payload.id) return;
+        const entry = mpPeers.get(payload.id);
+        if (entry) {
+          entry.state.finished = true;
+          entry.state.finishTime = payload.finishTimeMs / 1000;
+          entry.state.s = Math.max(entry.state.s, finishS);
+          entry.lastSeen = performance.now();
+        }
+        if (isHost && !officialFinishers.has(payload.id)) {
+          officialFinishers.set(payload.id, {
+            id: payload.id,
+            name: payload.name,
+            grade: payload.grade,
+            isBot: false,
+            finishTimeMs: payload.finishTimeMs,
+            correctCount: payload.correctCount,
+          });
+          if (firstFinisherHostMs === null) {
+            firstFinisherHostMs = Math.round(elapsed * 1000);
+          }
+          buildAndBroadcastOfficialPodium(elapsed, kartS, correctCount, true);
+        }
+      });
+
+      // All clients adopt Host's authoritative official podium (100% identical standings & times!)
+      mpChannel.onEvent<RaceOfficialPodiumPayload>('race_official_podium', (payload) => {
+        if (!payload || !Array.isArray(payload.standings)) return;
+        if (!isHost) {
+          officialPodium = payload;
+          // Sync peer finished flags/times so HUD & podium never diverge
+          for (const st of payload.standings) {
+            const p = mpPeers.get(st.id);
+            if (p) {
+              p.state.finished = st.finished;
+              p.state.finishTime = st.finishTimeMs !== null ? st.finishTimeMs / 1000 : null;
+              if (st.finished) p.state.s = Math.max(p.state.s, finishS);
+            }
+          }
+        }
+      });
+
       mpChannel.connect();
     }
 
@@ -1956,16 +2157,23 @@ export function VehicleRallyGame({
         // Check Finish Line at Praia de Ajuruteua
         if (kartS >= finishS) {
           finished = true;
-          myFinishTime = elapsed;
+          myFinishTimeMs = Math.round(elapsed * 1000);
           driftActive = false;
           let podiumBonus = 0;
           if (multiplayerSession) {
-            const racersAhead = Array.from(mpPeers.values()).filter(
-              (p) => p.state.finished && (p.state.finishTime ?? 9999) < elapsed
-            ).length;
-            const place = racersAhead + 1;
-            podiumBonus = place === 1 ? 80 : place === 2 ? 50 : place === 3 ? 30 : 20;
-            mpBonusAwarded = podiumBonus;
+            const finishPayload: RacePlayerFinishedPayload = {
+              id: student.id,
+              name: student.name,
+              grade: student.grade,
+              finishTimeMs: myFinishTimeMs,
+              correctCount,
+            };
+            mpChannel?.sendEvent<RacePlayerFinishedPayload>('race_player_finished', finishPayload);
+            // Re-send once after 500ms to guard against transient mobile WebSocket hiccups
+            finishRebroadcastTimer = window.setTimeout(() => {
+              mpChannel?.sendEvent<RacePlayerFinishedPayload>('race_player_finished', finishPayload);
+            }, 500);
+
             mpChannel?.send({
               id: student.id,
               name: student.name,
@@ -1973,15 +2181,29 @@ export function VehicleRallyGame({
               avatarColor: student.avatarColor,
               equippedHat: student.equippedHat,
               equippedJersey: student.equippedJersey ?? null,
+              equippedBack: student.equippedBack ?? null,
+              equippedAura: student.equippedAura ?? null,
               s: finishS,
               lateral,
               y: kartY,
               speed: 0,
               rotY: kartRig.root.rotation.y,
               finished: true,
-              finishTime: myFinishTime ?? null,
+              finishTime: myFinishTimeMs / 1000,
               updatedAt: Date.now(),
             });
+
+            if (isHost) {
+              buildAndBroadcastOfficialPodium(elapsed, finishS, correctCount, true);
+            }
+
+            const officialEntry = officialPodium?.standings.find((r) => r.id === student.id);
+            const racersAhead = Array.from(mpPeers.values()).filter(
+              (p) => p.state.finished && (p.state.finishTime ?? 9999) < myFinishTimeMs! / 1000
+            ).length;
+            const place = officialEntry ? officialEntry.rank : racersAhead + 1;
+            podiumBonus = place === 1 ? 80 : place === 2 ? 50 : place === 3 ? 30 : 20;
+            mpBonusAwarded = podiumBonus;
           }
           const bonusXp = Math.round(80 * activeDiff.rewardMultiplier);
           const bonusCoins = activeDiff.completionBonusCoins + podiumBonus;
@@ -1998,6 +2220,8 @@ export function VehicleRallyGame({
           forceHudSync = true;
         }
       } else if (finished) {
+        // Keep race clock advancing while others finish (for Host's 15s podium consolidation window)
+        elapsed += dt;
         speed = THREE.MathUtils.damp(speed, 0, 3.0, dt);
         kartS = Math.min(totalLength - 4, kartS + speed * dt);
       }
@@ -2108,10 +2332,10 @@ export function VehicleRallyGame({
         dt
       );
 
-      // Multiplayer 15 Hz Broadcast + 60 FPS Peer Kart Interpolation
+      // Multiplayer Sync: Human Kart State + Host-Only Bot Simulation (5 Hz) + Official Podium Consolidation
       if (mpChannel) {
         mpBroadcastTick += dt;
-        if (mpBroadcastTick >= 0.066) {
+        if (mpBroadcastTick >= 0.1) {
           mpBroadcastTick = 0;
           mpChannel.send({
             id: student.id,
@@ -2120,46 +2344,77 @@ export function VehicleRallyGame({
             avatarColor: student.avatarColor,
             equippedHat: student.equippedHat,
             equippedJersey: student.equippedJersey ?? null,
+            equippedBack: student.equippedBack ?? null,
+            equippedAura: student.equippedAura ?? null,
             s: kartS,
             lateral,
             y: kartY,
             speed,
             rotY: kartRig.root.rotation.y,
             finished,
-            finishTime: myFinishTime ?? null,
+            finishTime: myFinishTimeMs !== null ? myFinishTimeMs / 1000 : null,
             updatedAt: Date.now(),
           });
         }
 
         const nowMs = performance.now();
         const lerpAlpha = Math.min(1, dt * 12);
+        const hostBotSnapshots: BotRaceSnapshot[] = [];
+        let botJustFinished = false;
+
+        // Compute leading human progress for fair Host bot rubber-banding
+        let leadHumanS = kartS;
+        for (const entry of mpPeers.values()) {
+          if (!entry.isBot && entry.state.s > leadHumanS) {
+            leadHumanS = entry.state.s;
+          }
+        }
+
         for (const [peerId, entry] of mpPeers.entries()) {
-          if (entry.isBot && entry.botSim) {
-            if (raceStarted) {
-              const bSample = sampleSplineAtS(
-                THREE.MathUtils.clamp(entry.botSim.s, 0, totalLength - 2),
-                peerPt,
-                peerTan,
-                peerRight
-              );
-              const stepped = stepKartBot(
-                entry.botSim,
-                dt,
-                elapsed,
-                finishS,
-                kartS,
-                bSample.curvature,
-                MAX_LATERAL - 0.8
-              );
-              entry.state.s = stepped.s;
-              entry.state.lateral = stepped.lateral;
-              entry.state.speed = stepped.speed;
-              entry.state.finished = stepped.finished;
-              entry.state.finishTime = entry.botSim.finishTime;
-              entry.state.rotY = bSample.yaw;
-              entry.lastSeen = nowMs;
+          if (entry.isBot) {
+            if (isHost && entry.botSim) {
+              if (raceStarted) {
+                const wasBotFinished = entry.state.finished;
+                const bSample = sampleSplineAtS(
+                  THREE.MathUtils.clamp(entry.botSim.s, 0, totalLength - 2),
+                  peerPt,
+                  peerTan,
+                  peerRight
+                );
+                const stepped = stepKartBot(
+                  entry.botSim,
+                  dt,
+                  elapsed,
+                  finishS,
+                  leadHumanS,
+                  bSample.curvature,
+                  MAX_LATERAL - 0.8
+                );
+                entry.state.s = stepped.s;
+                entry.state.lateral = stepped.lateral;
+                entry.state.speed = stepped.speed;
+                entry.state.finished = stepped.finished;
+                entry.state.finishTime = entry.botSim.finishTime;
+                entry.state.rotY = bSample.yaw;
+                entry.lastSeen = nowMs;
+                if (!wasBotFinished && stepped.finished) {
+                  botJustFinished = true;
+                }
+              }
+              hostBotSnapshots.push({
+                id: entry.state.id,
+                name: entry.state.name,
+                grade: entry.state.grade,
+                progress: Number(entry.state.s.toFixed(2)),
+                lateral: Number(entry.state.lateral.toFixed(2)),
+                speed: Number(entry.state.speed.toFixed(2)),
+                rotY: Number(entry.state.rotY.toFixed(3)),
+                finished: entry.state.finished,
+                finishTimeMs:
+                  entry.state.finishTime !== null ? Math.round(entry.state.finishTime * 1000) : null,
+              });
             }
-          } else if (nowMs - entry.lastSeen > 12000 && !entry.state.finished) {
+          } else if (nowMs - entry.lastSeen > 15000 && !entry.state.finished) {
             scene.remove(entry.rig.root);
             mpPeers.delete(peerId);
             continue;
@@ -2194,6 +2449,28 @@ export function VehicleRallyGame({
             tSec,
             dt
           );
+        }
+
+        // Host broadcasts authoritative Bot states at 5 Hz (every 200ms)
+        if (isHost && hostBotSnapshots.length > 0) {
+          mpBotsBroadcastTick += dt;
+          if (mpBotsBroadcastTick >= 0.2 || botJustFinished) {
+            mpBotsBroadcastTick = 0;
+            mpChannel.sendEvent<RaceBotsBroadcastPayload>('race_bots_state', {
+              hostId: matchHostId,
+              bots: hostBotSnapshots,
+              sentAt: Date.now(),
+            });
+          }
+        }
+
+        // Host consolidates and broadcasts official podium whenever a racer finishes or every 500ms during the 15s window
+        if (isHost && (botJustFinished || firstFinisherHostMs !== null || finished)) {
+          mpPodiumBroadcastTick += dt;
+          if (botJustFinished || (!officialPodium?.finalized && mpPodiumBroadcastTick >= 0.5)) {
+            mpPodiumBroadcastTick = 0;
+            buildAndBroadcastOfficialPodium(elapsed, kartS, correctCount, botJustFinished);
+          }
         }
       }
 
@@ -2254,39 +2531,54 @@ export function VehicleRallyGame({
         const medal: 'ouro' | 'prata' | 'bronze' =
           correctCount >= 7 ? 'ouro' : correctCount >= 5 ? 'prata' : 'bronze';
 
-        // Compute live multiplayer standings if racing online
-        const standings = [
-          {
-            id: student.id,
-            name: student.name,
-            grade: student.grade,
-            s: kartS,
-            finished,
-            finishTime: myFinishTime ?? null,
-            isMe: true,
-          },
-          ...Array.from(mpPeers.values()).map((p) => ({
-            id: p.state.id,
-            name: p.state.name,
-            grade: p.state.grade,
-            s: p.curS,
-            finished: p.state.finished,
-            finishTime: p.state.finishTime,
-            isMe: false,
-          })),
-        ].sort((a, b) => {
-          if (a.finished && b.finished) {
-            return (a.finishTime ?? 9999) - (b.finishTime ?? 9999);
-          }
-          if (a.finished) return -1;
-          if (b.finished) return 1;
-          return b.s - a.s;
-        });
-        const myRankIdx = standings.findIndex((r) => r.isMe);
+        // Use Host-authoritative officialStandings whenever available so ALL devices show 100% identical podium!
+        const standings = officialPodium
+          ? officialPodium.standings.map((r) => ({
+              id: r.id,
+              name: r.name,
+              grade: r.grade,
+              s: r.progress,
+              finished: r.finished,
+              finishTime: r.finishTimeMs !== null ? r.finishTimeMs / 1000 : null,
+              isMe: r.id === student.id,
+              rank: r.rank,
+            }))
+          : [
+              {
+                id: student.id,
+                name: student.name,
+                grade: student.grade,
+                s: kartS,
+                finished,
+                finishTime: myFinishTimeMs !== null ? myFinishTimeMs / 1000 : null,
+                isMe: true,
+              },
+              ...Array.from(mpPeers.values()).map((p) => ({
+                id: p.state.id,
+                name: p.state.name,
+                grade: p.state.grade,
+                s: p.curS,
+                finished: p.state.finished,
+                finishTime: p.state.finishTime,
+                isMe: false,
+              })),
+            ]
+              .sort((a, b) => {
+                if (a.finished && b.finished) {
+                  return (a.finishTime ?? 9999) - (b.finishTime ?? 9999);
+                }
+                if (a.finished) return -1;
+                if (b.finished) return 1;
+                return b.s - a.s;
+              })
+              .map((r, idx) => ({ ...r, rank: idx + 1 }));
+
+        const myOfficialEntry = standings.find((r) => r.isMe);
+        const myRank = myOfficialEntry ? myOfficialEntry.rank : 1;
 
         setHud({
           gateIndex: Math.min(currentGateIdx, TOTAL_GATES),
-          elapsed,
+          elapsed: myFinishTimeMs !== null ? myFinishTimeMs / 1000 : elapsed,
           speedKmh: Math.round(speed * 3.1),
           distanceLeft: Math.max(0, Math.round(finishS - kartS)),
           activeLane: alignedLane,
@@ -2305,9 +2597,10 @@ export function VehicleRallyGame({
           toast: activeToast,
           finished,
           medal,
-          mpRank: myRankIdx >= 0 ? myRankIdx + 1 : 1,
+          mpRank: myRank,
           mpTotal: standings.length,
           mpBonusCoins: mpBonusAwarded,
+          mpPodiumFinalized: officialPodium ? officialPodium.finalized : !multiplayerSession,
           mpStandings: standings,
         });
       }
@@ -2322,6 +2615,7 @@ export function VehicleRallyGame({
       disposed = true;
       cancelAnimationFrame(rafId);
       clearTimeout(timeoutId);
+      if (finishRebroadcastTimer !== null) clearTimeout(finishRebroadcastTimer);
       mpChannel?.disconnect();
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
@@ -2684,10 +2978,17 @@ export function VehicleRallyGame({
 
             {multiplayerSession && hud.mpStandings.length > 0 && (
               <div className="mt-3 space-y-1 rounded-2xl border border-cyan-400/30 bg-slate-950/80 p-2.5 text-left">
-                <p className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
-                  Pódio Online PA-458
-                </p>
-                {hud.mpStandings.slice(0, 6).map((racer, idx) => (
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-cyan-300">
+                    Pódio Oficial Online PA-458
+                  </p>
+                  {!hud.mpPodiumFinalized && (
+                    <span className="text-[9px] font-bold text-amber-300 animate-pulse">
+                      Sincronizando chegadas...
+                    </span>
+                  )}
+                </div>
+                {hud.mpStandings.slice(0, 6).map((racer) => (
                   <div
                     key={racer.id}
                     className={`flex items-center justify-between rounded-xl px-2.5 py-1 text-xs font-bold ${
@@ -2697,12 +2998,18 @@ export function VehicleRallyGame({
                     }`}
                   >
                     <span className="truncate">
-                      {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}º`}{' '}
+                      {racer.rank === 1
+                        ? '🥇'
+                        : racer.rank === 2
+                          ? '🥈'
+                          : racer.rank === 3
+                            ? '🥉'
+                            : `${racer.rank}º`}{' '}
                       {racer.name} ({racer.grade})
                     </span>
                     <span className="ml-2 shrink-0 font-mono text-[11px] text-amber-300">
-                      {racer.finished
-                        ? `${(racer.finishTime ?? hud.elapsed).toFixed(1)}s`
+                      {racer.finished && racer.finishTime !== null
+                        ? `${racer.finishTime.toFixed(1)}s`
                         : `${Math.max(0, Math.round(1980 - racer.s))}m`}
                     </span>
                   </div>

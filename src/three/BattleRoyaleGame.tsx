@@ -4,9 +4,11 @@ import {
   ArrowLeft,
   Bot,
   Check,
+  CheckCircle2,
   Coins,
   Copy,
   Crosshair,
+  Crown,
   Globe,
   KeyRound,
   PackageOpen,
@@ -30,7 +32,7 @@ import {
   generateBragancaBots,
   isBotPlayer,
 } from '../services/botSimulator';
-import { generatePrivateRoomCode } from '../services/multiplayerService';
+import { generatePrivateRoomCode, resolveMatchHostId } from '../services/multiplayerService';
 import { logQuestionAttempt } from '../services/researchTelemetry';
 import { getSupabaseClient } from '../services/storageService';
 import type {
@@ -71,7 +73,6 @@ const SAFE_ZONE_MIN_RADIUS = 7.5;
 const SAFE_ZONE_SHRINK_INTERVAL_SEC = 25;
 const SUPER_SHOT_DURATION_SEC = 12;
 const RECHARGE_COOLDOWN_SEC = 10;
-const AUTO_FILL_COUNTDOWN_SEC = 8;
 
 type WeaponId = 'blaster' | 'dispersor' | 'laser' | 'plasma';
 
@@ -526,19 +527,28 @@ export function BattleRoyaleGame({
     cameraYawDelta: 0,
   });
 
-  // Pre-match Lobby State
+  // Pre-match Lobby State (Manual Host Start + Guest Ready + Synchronized 3-2-1-VAI!)
   const [screen, setScreen] = useState<'setup' | 'lobby' | 'playing' | 'finished'>('setup');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [activeRoom, setActiveRoom] = useState<{
     code: string;
     isPublic: boolean;
+    isCreator: boolean;
     seed: number;
   } | null>(null);
   const [lobbyHumans, setLobbyHumans] = useState<MultiplayerPlayerInfo[]>([]);
-  const [lobbyCountdown, setLobbyCountdown] = useState<number>(AUTO_FILL_COUNTDOWN_SEC);
+  const [fillWithBots, setFillWithBots] = useState(true);
+  const [myReady, setMyReady] = useState(false);
+  const [syncTargetMs, setSyncTargetMs] = useState<number | null>(null);
+  const [syncDisplay, setSyncDisplay] = useState<'3' | '2' | '1' | 'VAI!' | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [matchRoster, setMatchRoster] = useState<MultiplayerPlayerInfo[]>([]);
   const [restartTick, setRestartTick] = useState(0);
+  const lobbyBridgeRef = useRef<{
+    setReady: (ready: boolean) => void;
+    triggerSyncStart: (roster: MultiplayerPlayerInfo[]) => void;
+  } | null>(null);
+  const lastSyncBeepRef = useRef<string | null>(null);
 
   // Live Match HUD State (HP, MaxHP, Shield, Combat Level 1-5, Weapons 1-4)
   const [hud, setHud] = useState({
@@ -625,103 +635,217 @@ export function BattleRoyaleGame({
   };
 
   // ===========================================================================
-  // PRE-MATCH REALTIME LOBBY + 8-SECOND AUTOMATIC BOT-FILL COUNTDOWN
+  // PRE-MATCH REALTIME LOBBY (NO AUTO-START! HOST MANUAL START + SYNC 3-2-1-VAI)
   // ===========================================================================
   useEffect(() => {
     if (screen !== 'lobby' || !activeRoom) return;
 
-    setLobbyHumans([localPlayerInfo]);
-    setLobbyCountdown(AUTO_FILL_COUNTDOWN_SEC);
+    const initialLocal: MultiplayerPlayerInfo = {
+      ...localPlayerInfo,
+      isHost: activeRoom.isCreator,
+      ready: activeRoom.isCreator,
+      joinedAt: Date.now(),
+    };
+    let currentLocal = initialLocal;
+    setFillWithBots(true);
+    setMyReady(activeRoom.isCreator);
+    setSyncTargetMs(null);
+    setSyncDisplay(null);
+    lastSyncBeepRef.current = null;
+
+    const humansMap = new Map<string, MultiplayerPlayerInfo>([[currentLocal.id, currentLocal]]);
+    const emitHumans = () => {
+      const sorted = Array.from(humansMap.values())
+        .sort((a, b) => a.joinedAt - b.joinedAt)
+        .slice(0, MAX_PLAYERS);
+      setLobbyHumans(sorted);
+    };
+    emitHumans();
 
     const channelName = `mathblox_br_lobby_${activeRoom.code}`;
     const supabase = getSupabaseClient();
     const ch = supabase
       ? supabase.channel(channelName, {
-          config: { presence: { key: localPlayerInfo.id }, broadcast: { self: false } },
+          config: { presence: { key: currentLocal.id }, broadcast: { self: false } },
         })
       : null;
 
+    let bc: BroadcastChannel | null = null;
     let started = false;
+    let countdownTimer: number | null = null;
+
     const launchMatch = (roster: MultiplayerPlayerInfo[]) => {
       if (started) return;
       started = true;
+      setSyncTargetMs(null);
+      setSyncDisplay(null);
       soundEngine.playTurboBoost();
       setMatchRoster(roster);
       questionsRightCountRef.current = 0;
       setScreen('playing');
     };
 
+    const scheduleSynchronizedLaunch = (startAtMs: number, roster: MultiplayerPlayerInfo[]) => {
+      if (started || countdownTimer !== null) return;
+      setSyncTargetMs(startAtMs);
+      const waitMs = Math.max(0, Math.min(3500, startAtMs - Date.now()));
+      countdownTimer = window.setTimeout(() => {
+        countdownTimer = null;
+        launchMatch(roster);
+      }, waitMs);
+    };
+
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      bc = new BroadcastChannel(channelName);
+      bc.onmessage = (ev) => {
+        const msg = ev.data as {
+          type?: string;
+          player?: MultiplayerPlayerInfo;
+          id?: string;
+          startAtMs?: number;
+          roster?: MultiplayerPlayerInfo[];
+        };
+        if (!msg) return;
+        if ((msg.type === 'br:join' || msg.type === 'br:ready') && msg.player) {
+          humansMap.set(msg.player.id, msg.player);
+          emitHumans();
+          if (msg.type === 'br:join' && msg.player.id !== currentLocal.id) {
+            bc?.postMessage({ type: 'br:ack', player: currentLocal });
+          }
+        } else if (msg.type === 'br:ack' && msg.player) {
+          humansMap.set(msg.player.id, msg.player);
+          emitHumans();
+        } else if (msg.type === 'br:leave' && msg.id) {
+          humansMap.delete(msg.id);
+          emitHumans();
+        } else if (msg.type === 'br:countdown' && msg.startAtMs && msg.roster) {
+          scheduleSynchronizedLaunch(msg.startAtMs, msg.roster);
+        }
+      };
+      bc.postMessage({ type: 'br:join', player: currentLocal });
+    }
+
     if (ch) {
       ch.on('presence', { event: 'sync' }, () => {
         const state = ch.presenceState<MultiplayerPlayerInfo>();
-        const list: MultiplayerPlayerInfo[] = [localPlayerInfo];
+        humansMap.clear();
+        humansMap.set(currentLocal.id, currentLocal);
         Object.values(state).forEach((entries) => {
           entries.forEach((p) => {
-            if (p && p.id && p.id !== localPlayerInfo.id && !list.some((x) => x.id === p.id)) {
-              list.push(p);
+            if (p && p.id && p.id !== currentLocal.id) {
+              humansMap.set(p.id, p);
             }
           });
         });
-        setLobbyHumans(list.slice(0, MAX_PLAYERS));
+        emitHumans();
       })
+        .on('broadcast', { event: 'br_countdown' }, ({ payload }) => {
+          const p = payload as { startAtMs?: number; roster?: MultiplayerPlayerInfo[] };
+          if (p?.startAtMs && p?.roster && p.roster.length >= 1) {
+            scheduleSynchronizedLaunch(p.startAtMs, p.roster);
+          }
+        })
         .on('broadcast', { event: 'br_start' }, ({ payload }) => {
           const p = payload as { roster?: MultiplayerPlayerInfo[] };
-          if (p?.roster && p.roster.length >= 2) {
+          if (p?.roster && p.roster.length >= 1) {
             launchMatch(p.roster);
           }
         })
         .subscribe(async (status) => {
           if (status === 'SUBSCRIBED') {
-            await ch.track(localPlayerInfo);
+            await ch.track(currentLocal);
           }
         });
     }
 
-    const timer = window.setInterval(() => {
-      setLobbyCountdown((prev) => {
-        if (prev <= 1) {
-          const filled = fillPlayersWithBots(
-            lobbyHumansRef.current,
-            MAX_PLAYERS,
-            worldId,
-            activeRoom.seed
-          );
-          if (ch) {
-            void ch.send({
-              type: 'broadcast',
-              event: 'br_start',
-              payload: { roster: filled },
-            });
-          }
-          launchMatch(filled);
-          return 0;
+    lobbyBridgeRef.current = {
+      setReady: (ready: boolean) => {
+        currentLocal = { ...currentLocal, ready };
+        humansMap.set(currentLocal.id, currentLocal);
+        emitHumans();
+        try {
+          bc?.postMessage({ type: 'br:ready', player: currentLocal });
+        } catch {
+          // Ignore
         }
-        if (prev <= 4) soundEngine.playGateProximity();
-        return prev - 1;
-      });
-    }, 1000);
+        if (ch) {
+          void ch.track(currentLocal).catch(() => {});
+        }
+      },
+      triggerSyncStart: (roster: MultiplayerPlayerInfo[]) => {
+        const startAtMs = Date.now() + 3000;
+        try {
+          bc?.postMessage({ type: 'br:countdown', startAtMs, roster });
+        } catch {
+          // Ignore
+        }
+        if (ch) {
+          void ch
+            .send({
+              type: 'broadcast',
+              event: 'br_countdown',
+              payload: { startAtMs, roster },
+            })
+            .catch(() => {});
+        }
+        scheduleSynchronizedLaunch(startAtMs, roster);
+      },
+    };
 
     return () => {
-      window.clearInterval(timer);
+      lobbyBridgeRef.current = null;
+      if (countdownTimer !== null) {
+        window.clearTimeout(countdownTimer);
+      }
+      if (bc) {
+        try {
+          bc.postMessage({ type: 'br:leave', id: currentLocal.id });
+        } catch {
+          // Ignore
+        }
+        bc.close();
+      }
       if (ch && supabase) {
         void ch.untrack().catch(() => {});
         void supabase.removeChannel(ch);
       }
     };
-  }, [screen, activeRoom, localPlayerInfo, worldId]);
+  }, [screen, activeRoom, localPlayerInfo]);
 
-  const handleStartNowWithBots = () => {
-    const seed = activeRoom?.seed ?? Date.now();
-    const filled = fillPlayersWithBots(
-      lobbyHumans.length > 0 ? lobbyHumans : [localPlayerInfo],
-      MAX_PLAYERS,
-      worldId,
-      seed
-    );
-    soundEngine.playTurboBoost();
-    setMatchRoster(filled);
-    questionsRightCountRef.current = 0;
-    setScreen('playing');
+  // Synchronized 3-2-1-VAI countdown visual tick for Battle Royale lobby
+  useEffect(() => {
+    if (!syncTargetMs) {
+      setSyncDisplay(null);
+      lastSyncBeepRef.current = null;
+      return;
+    }
+    const tickLabel = () => {
+      const rem = syncTargetMs - Date.now();
+      let label: '3' | '2' | '1' | 'VAI!';
+      if (rem > 2000) label = '3';
+      else if (rem > 1000) label = '2';
+      else if (rem > 220) label = '1';
+      else label = 'VAI!';
+      setSyncDisplay(label);
+      if (lastSyncBeepRef.current !== label) {
+        lastSyncBeepRef.current = label;
+        if (label === 'VAI!') soundEngine.playTurboBoost();
+        else soundEngine.playGateProximity();
+      }
+    };
+    tickLabel();
+    const iv = window.setInterval(tickLabel, 90);
+    return () => window.clearInterval(iv);
+  }, [syncTargetMs]);
+
+  const handleHostStartLobby = () => {
+    if (!activeRoom || syncTargetMs !== null) return;
+    const baseHumans = lobbyHumans.length > 0 ? lobbyHumans : [localPlayerInfo];
+    const roster = fillWithBots
+      ? fillPlayersWithBots(baseHumans, MAX_PLAYERS, worldId, activeRoom.seed)
+      : baseHumans;
+    if (roster.length < 2) return;
+    lobbyBridgeRef.current?.triggerSyncStart(roster);
   };
 
   // ===========================================================================
@@ -2180,12 +2304,12 @@ export function BattleRoyaleGame({
             <p>• Abra <strong>📦 Caixas de Suprimento</strong> ou use <strong>⚡ Recarga Turbo</strong> com desafios de <strong>lógica relâmpago (2–4s)</strong> para liberar novas armas, ganhar <strong>+50 Escudo</strong> e subir até o <strong>Nível 5</strong>!</p>
           </div>
 
-          {/* Instant Solo+Bots Play */}
+          {/* Instant Solo+Bots Play (outside rooms) */}
           <button
             type="button"
             onClick={() => {
               const seed = Date.now();
-              setActiveRoom({ code: 'PUBLIC', isPublic: true, seed });
+              setActiveRoom({ code: 'PUBLIC', isPublic: true, isCreator: true, seed });
               const filled = fillPlayersWithBots([localPlayerInfo], MAX_PLAYERS, worldId, seed);
               soundEngine.playTurboBoost();
               setMatchRoster(filled);
@@ -2195,7 +2319,7 @@ export function BattleRoyaleGame({
             className="flex w-full min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 px-5 py-3 font-display text-sm sm:text-base font-black text-slate-950 shadow-xl hover:brightness-105 active:scale-[0.98]"
           >
             <Bot className="h-5 w-5" />
-            <span>🤖 Jogar Agora (Completar com Bots)</span>
+            <span>🤖 Jogar Agora (Contra Bots)</span>
           </button>
 
           {/* Public vs Private 4-Digit Lobby */}
@@ -2207,13 +2331,13 @@ export function BattleRoyaleGame({
                   <span className="font-display text-sm font-extrabold">Sala Pública Online</span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  Aguarda colegas por 8s e completa vagas vazias até 10 jogadores com Bots.
+                  Sala aberta sem tempo limite: o anfitrião escolhe quando iniciar a partida!
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
-                  setActiveRoom({ code: 'PUBLIC', isPublic: true, seed: Date.now() });
+                  setActiveRoom({ code: 'PUBLIC', isPublic: true, isCreator: false, seed: Date.now() });
                   setScreen('lobby');
                 }}
                 className="mt-3 min-h-[40px] w-full rounded-xl bg-emerald-500 px-3 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400"
@@ -2242,7 +2366,7 @@ export function BattleRoyaleGame({
                     type="button"
                     disabled={roomCodeInput.length !== 4}
                     onClick={() => {
-                      setActiveRoom({ code: roomCodeInput, isPublic: false, seed: Date.now() });
+                      setActiveRoom({ code: roomCodeInput, isPublic: false, isCreator: false, seed: Date.now() });
                       setScreen('lobby');
                     }}
                     className="min-h-[38px] shrink-0 rounded-xl bg-sky-500 px-3 text-xs font-black text-slate-950 disabled:opacity-45"
@@ -2255,7 +2379,7 @@ export function BattleRoyaleGame({
                 type="button"
                 onClick={() => {
                   const code = generatePrivateRoomCode();
-                  setActiveRoom({ code, isPublic: false, seed: Date.now() });
+                  setActiveRoom({ code, isPublic: false, isCreator: true, seed: Date.now() });
                   setScreen('lobby');
                 }}
                 className="min-h-[38px] w-full rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-extrabold text-cyan-200 hover:bg-cyan-400 hover:text-slate-950"
@@ -2270,65 +2394,122 @@ export function BattleRoyaleGame({
   }
 
   // ===========================================================================
-  // SCREEN 2: WAITING LOBBY WITH 8-SECOND AUTO-FILL BOTS & [BOT] BADGES
+  // SCREEN 2: MANUAL HOST WAITING LOBBY + SYNCED 3-2-1-VAI COUNTDOWN
   // ===========================================================================
   if (screen === 'lobby' && activeRoom) {
+    const hostId = resolveMatchHostId(lobbyHumans, activeRoom.isCreator ? student.id : undefined);
+    const isHost = hostId === student.id;
     const missing = Math.max(0, MAX_PLAYERS - lobbyHumans.length);
-    const previewBots = generateBragancaBots(
-      missing,
-      worldId,
-      lobbyHumans.map((h) => h.name),
-      activeRoom.seed
-    );
+    const previewBots =
+      isHost && fillWithBots
+        ? generateBragancaBots(
+            missing,
+            worldId,
+            lobbyHumans.map((h) => h.name),
+            activeRoom.seed
+          )
+        : [];
+    const needsMorePlayers = !fillWithBots && lobbyHumans.length < 2;
 
     return (
       <div className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-gradient-to-b from-slate-950 via-rose-950/35 to-slate-950 p-4">
-        <div className="w-full max-w-2xl rounded-3xl border border-rose-400/40 bg-slate-900/95 p-5 sm:p-6 shadow-2xl space-y-4">
+        <div className="relative w-full max-w-2xl overflow-hidden rounded-3xl border border-rose-400/40 bg-slate-900/95 p-5 sm:p-6 shadow-2xl space-y-4">
+          {/* Synchronized 3-2-1-VAI Overlay */}
+          {syncDisplay && (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/90 backdrop-blur-md">
+              <p className="text-xs font-extrabold uppercase tracking-widest text-rose-300">
+                Arena Laser Sincronizada · Preparar!
+              </p>
+              <div
+                key={syncDisplay}
+                className={`mt-3 font-display text-7xl sm:text-8xl font-black ${
+                  syncDisplay === 'VAI!' ? 'text-emerald-400 scale-110' : 'text-amber-300'
+                }`}
+              >
+                {syncDisplay}
+              </div>
+              <p className="mt-3 text-xs font-semibold text-slate-300">
+                Iniciando a Batalha Royale em todos os dispositivos...
+              </p>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold text-rose-300">
-                🎯 Lobby · Batalha Royale Edu (10 Participantes)
+                🎯 Sala de Espera · Batalha Royale Edu (até 10 Participantes)
               </p>
-              <div className="mt-1 flex items-center gap-2">
-                <h2 className="font-display text-lg sm:text-xl font-black text-white">
-                  {activeRoom.isPublic ? 'Sala Pública Aberta' : `Sala Privada #${activeRoom.code}`}
-                </h2>
-                {!activeRoom.isPublic && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(activeRoom.code).catch(() => {});
-                      setCopiedCode(true);
-                      window.setTimeout(() => setCopiedCode(false), 1600);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-bold text-sky-300"
-                  >
-                    {copiedCode ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    <span>{copiedCode ? 'Copiado' : 'Copiar'}</span>
-                  </button>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                {activeRoom.isPublic ? (
+                  <h2 className="font-display text-lg sm:text-xl font-black text-white">
+                    Sala Pública Aberta
+                  </h2>
+                ) : (
+                  <>
+                    <span className="rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 py-1 font-mono text-2xl font-black tracking-[0.22em] text-white">
+                      {activeRoom.code}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(activeRoom.code).catch(() => {});
+                        setCopiedCode(true);
+                        window.setTimeout(() => setCopiedCode(false), 1600);
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-slate-800 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-700"
+                    >
+                      {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                      <span>{copiedCode ? 'Copiado!' : 'Copiar Código'}</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>
 
             <div className="flex items-center gap-2.5">
               <div className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-slate-400">Online</p>
+                <p className="text-[10px] font-semibold text-slate-400">Conectados</p>
                 <p className="font-mono text-sm font-black text-emerald-400 tabular-nums">
                   {lobbyHumans.length}/{MAX_PLAYERS}
                 </p>
               </div>
-              <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-amber-200">Auto-Bots em</p>
-                <p className="font-mono text-sm font-black text-amber-300 tabular-nums">
-                  {lobbyCountdown}s
-                </p>
+              <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-center">
+                <p className="text-[10px] font-semibold text-rose-200">Início</p>
+                <p className="text-xs font-black text-white">Manual</p>
               </div>
             </div>
           </div>
 
-          <div className="grid max-h-[48dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
+          {isHost && (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/75 px-4 py-3 hover:border-rose-400/40">
+              <div className="flex items-center gap-2.5">
+                <Bot className="h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <p className="text-xs font-extrabold text-white">
+                    🤖 Completar vagas vazias com Bots
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    {fillWithBots
+                      ? missing > 0
+                        ? `+${missing} Bots de Bragança preencherão a ilha ao iniciar.`
+                        : 'Sala cheia de jogadores reais!'
+                      : 'Disputa apenas entre os jogadores humanos conectados.'}
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={fillWithBots}
+                onChange={(e) => setFillWithBots(e.target.checked)}
+                className="h-5 w-5 rounded border-slate-600 accent-emerald-400"
+              />
+            </label>
+          )}
+
+          <div className="grid max-h-[44dvh] grid-cols-1 gap-2 overflow-y-auto sm:grid-cols-2">
             {lobbyHumans.map((p) => {
               const club = getJerseyConfig(p.equippedJersey);
+              const isPlayerHost = p.id === hostId;
               return (
                 <div
                   key={p.id}
@@ -2348,7 +2529,19 @@ export function BattleRoyaleGame({
                       {p.grade} · {p.school}
                     </p>
                   </div>
-                  <span className="text-[10px] font-bold text-emerald-400">Online</span>
+                  {isPlayerHost ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                      <Crown className="h-3 w-3" />
+                      Anfitrião
+                    </span>
+                  ) : p.ready ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-black text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Pronto
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold text-slate-400">Na sala</span>
+                  )}
                 </div>
               );
             })}
@@ -2357,7 +2550,7 @@ export function BattleRoyaleGame({
               return (
                 <div
                   key={b.id}
-                  className="flex items-center gap-2.5 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-2.5 opacity-85"
+                  className="flex items-center gap-2.5 rounded-xl border border-dashed border-slate-700 bg-slate-950/50 p-2.5 opacity-80"
                 >
                   <div
                     className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-display text-xs font-black text-white"
@@ -2376,11 +2569,23 @@ export function BattleRoyaleGame({
                       {b.grade} · {b.school}
                     </p>
                   </div>
-                  <span className="text-[10px] font-bold text-slate-400">Pronto</span>
+                  <span className="text-[10px] font-bold text-slate-400">Vaga livre</span>
                 </div>
               );
             })}
           </div>
+
+          {!isHost && (
+            <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5 text-center text-xs font-bold text-sky-200">
+              ⏳ Aguardando o anfitrião iniciar a partida...
+            </div>
+          )}
+
+          {isHost && needsMorePlayers && (
+            <p className="text-center text-xs font-semibold text-amber-300">
+              Aguarde ao menos 1 amigo entrar ou ative &ldquo;Completar vagas vazias com Bots&rdquo;.
+            </p>
+          )}
 
           <div className="flex flex-col-reverse gap-2.5 border-t border-slate-800 pt-3 sm:flex-row sm:justify-between">
             <button
@@ -2390,14 +2595,36 @@ export function BattleRoyaleGame({
             >
               Voltar
             </button>
-            <button
-              type="button"
-              onClick={handleStartNowWithBots}
-              className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-5 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-110 active:scale-[0.98]"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              <span>🤖 Jogar Agora (Completar com Bots)</span>
-            </button>
+
+            {isHost ? (
+              <button
+                type="button"
+                disabled={needsMorePlayers || syncTargetMs !== null}
+                onClick={handleHostStartLobby}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-6 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-110 active:scale-[0.98] disabled:opacity-45"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>▶️ Iniciar Partida Agora</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !myReady;
+                  setMyReady(next);
+                  soundEngine.playClick();
+                  lobbyBridgeRef.current?.setReady(next);
+                }}
+                className={`flex min-h-[46px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-display text-xs sm:text-sm font-black shadow-lg active:scale-[0.98] ${
+                  myReady
+                    ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                    : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{myReady ? '✅ Pronto! (Cancelar)' : '✅ Estou Pronto'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -2604,42 +2831,51 @@ export function BattleRoyaleGame({
         </div>
       )}
 
-      {/* ERGONOMIC RIGHT-HAND ACTION CLUSTER (SAFE ZONE ABOVE NETLIFY ICON) */}
+      {/* SECONDARY SKILLS IN COMPACT MID-RIGHT VERTICAL COLUMN (ZERO OVERLAP WITH SHOOT) */}
       {screen === 'playing' && !activeQuestion && (
-        <div
-          className="fixed right-4 z-40 flex flex-col items-end gap-2.5"
-          style={{ bottom: 'calc(115px + env(safe-area-inset-bottom))' }}
-        >
-          {/* Open Nearby Loot Crate Prompt */}
-          {hud.nearbyCrateId && (
+        <>
+          <div
+            className="pointer-events-auto fixed z-40 flex flex-col items-end gap-2"
+            style={{
+              bottom: 'calc(195px + env(safe-area-inset-bottom))',
+              right: '14px',
+            }}
+          >
+            {/* Open Nearby Loot Crate Prompt */}
+            {hud.nearbyCrateId && (
+              <button
+                type="button"
+                onClick={() => openMathBoostQuestion('crate', hud.nearbyCrateId || undefined)}
+                className="flex min-h-[40px] items-center gap-1.5 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 to-yellow-300 px-3.5 py-1.5 font-display text-[11px] font-black text-slate-950 shadow-2xl animate-bounce"
+              >
+                <PackageOpen className="h-4 w-4" />
+                <span>📦 Abrir Caixa</span>
+              </button>
+            )}
+
+            {/* Turbo Shield & Super-Shot Recharge Button (10s Cooldown) */}
             <button
               type="button"
-              onClick={() => openMathBoostQuestion('crate', hud.nearbyCrateId || undefined)}
-              className="flex min-h-[46px] items-center gap-2 rounded-2xl border-2 border-amber-300 bg-gradient-to-r from-amber-400 to-yellow-300 px-4 py-2 font-display text-xs font-black text-slate-950 shadow-2xl animate-bounce"
+              disabled={hud.rechargeCooldownSec > 0}
+              onClick={() => openMathBoostQuestion('recharge')}
+              className="flex min-h-[40px] items-center gap-1.5 rounded-2xl border border-cyan-300/60 bg-gradient-to-r from-cyan-500 to-violet-500 px-3 py-1.5 font-display text-[11px] font-black text-white shadow-xl transition hover:brightness-110 active:scale-95 disabled:opacity-50"
             >
-              <PackageOpen className="h-4 w-4" />
-              <span>📦 Abrir Caixa (BNCC)</span>
+              <Zap className="h-3.5 w-3.5 text-yellow-300" />
+              <span>
+                {hud.rechargeCooldownSec > 0
+                  ? `⚡ Escudo (${hud.rechargeCooldownSec}s)`
+                  : '⚡ Escudo / Recarga'}
+              </span>
             </button>
-          )}
+          </div>
 
-          {/* Turbo Shield & Super-Shot Recharge Button (10s Cooldown) */}
+          {/* PRIMARY SHOOT BUTTON ISOLATED AT BOTTOM-RIGHT SAFE ZONE */}
           <button
             type="button"
-            disabled={hud.rechargeCooldownSec > 0}
-            onClick={() => openMathBoostQuestion('recharge')}
-            className="flex min-h-[46px] items-center gap-2 rounded-2xl border border-cyan-300/60 bg-gradient-to-r from-cyan-500 to-violet-500 px-3.5 py-2 font-display text-xs font-black text-white shadow-xl transition hover:brightness-110 active:scale-95 disabled:opacity-50"
-          >
-            <Zap className="h-4 w-4 text-yellow-300" />
-            <span>
-              {hud.rechargeCooldownSec > 0
-                ? `⚡ Escudo (${hud.rechargeCooldownSec}s)`
-                : '⚡ Recarga Turbo / Escudo'}
-            </span>
-          </button>
-
-          {/* Ergonomic SHOOT Button (Safe Zone!) */}
-          <button
-            type="button"
+            style={{
+              bottom: 'calc(108px + env(safe-area-inset-bottom))',
+              right: '16px',
+            }}
             onPointerDown={(e) => {
               e.preventDefault();
               shootActionRef.current = true;
@@ -2647,7 +2883,7 @@ export function BattleRoyaleGame({
             onClick={() => {
               shootActionRef.current = true;
             }}
-            className={`flex h-16 w-28 items-center justify-center gap-1.5 rounded-2xl border-2 font-display text-sm font-black shadow-2xl transition active:scale-90 ${
+            className={`pointer-events-auto fixed z-40 flex h-16 w-28 items-center justify-center gap-1.5 rounded-2xl border-2 font-display text-sm font-black shadow-2xl transition active:scale-90 touch-none ${
               hud.superShotSec > 0
                 ? 'border-cyan-200 bg-gradient-to-r from-cyan-400 via-sky-400 to-fuchsia-400 text-slate-950'
                 : 'border-rose-300 bg-gradient-to-r from-rose-500 to-orange-500 text-white'
@@ -2656,16 +2892,13 @@ export function BattleRoyaleGame({
             <Crosshair className="h-5 w-5" />
             <span>ATIRAR</span>
           </button>
-        </div>
+        </>
       )}
 
-      {/* Mobile Joystick (Jump hidden because Shoot cluster is on right; Space still jumps on desktop!) */}
+      {/* Mobile Joystick (Jump hidden because Shoot button is on right; Space still jumps on desktop!) */}
       {screen === 'playing' && !activeQuestion && (
         <MobileControls
           inputRef={mobileInputRef}
-          onRotateCameraStep={() => {
-            mobileInputRef.current.cameraYawDelta += Math.PI / 4;
-          }}
           hideJumpButton
           hideCameraButton
         />

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AuthPortal } from './components/AuthPortal';
 import { GameHUD } from './components/GameHUD';
+import { ModeLoadingSplash } from './components/LoadingSplash';
 import { MobileControls, MobileInputState } from './components/MobileControls';
-import { ObbyCanvas } from './components/ObbyCanvas';
 import { StudentHub } from './components/StudentHub';
 import {
   grantStreakBonusSpin,
@@ -29,17 +29,44 @@ import {
   subscribeCloudDiagnostics,
   subscribeStudentsRealtime,
 } from './services/storageService';
-import { BattleRoyaleGame } from './three/BattleRoyaleGame';
-import { CaeteBoatGame } from './three/CaeteBoatGame';
-import { MathDuel1v1Game } from './three/MathDuel1v1Game';
-import { MathPenaltyGame } from './three/MathPenaltyGame';
-import { MathRunnerGame } from './three/MathRunnerGame';
-import { PropHuntGame } from './three/PropHuntGame';
-import { RisingTideGame } from './three/RisingTideGame';
-import { SurvivalArenaGame } from './three/SurvivalArenaGame';
-import { TreasureHuntGame } from './three/TreasureHuntGame';
-import { TurboRaceGame } from './three/TurboRaceGame';
-import { VehicleRallyGame } from './three/VehicleRallyGame';
+
+// Code Splitting: heavy Three.js 3D modes load only when entered (fast mobile 4G/5G entry!)
+const ObbyCanvas = lazy(() =>
+  import('./components/ObbyCanvas').then((m) => ({ default: m.ObbyCanvas }))
+);
+const BattleRoyaleGame = lazy(() =>
+  import('./three/BattleRoyaleGame').then((m) => ({ default: m.BattleRoyaleGame }))
+);
+const CaeteBoatGame = lazy(() =>
+  import('./three/CaeteBoatGame').then((m) => ({ default: m.CaeteBoatGame }))
+);
+const MathDuel1v1Game = lazy(() =>
+  import('./three/MathDuel1v1Game').then((m) => ({ default: m.MathDuel1v1Game }))
+);
+const MathPenaltyGame = lazy(() =>
+  import('./three/MathPenaltyGame').then((m) => ({ default: m.MathPenaltyGame }))
+);
+const MathRunnerGame = lazy(() =>
+  import('./three/MathRunnerGame').then((m) => ({ default: m.MathRunnerGame }))
+);
+const PropHuntGame = lazy(() =>
+  import('./three/PropHuntGame').then((m) => ({ default: m.PropHuntGame }))
+);
+const RisingTideGame = lazy(() =>
+  import('./three/RisingTideGame').then((m) => ({ default: m.RisingTideGame }))
+);
+const SurvivalArenaGame = lazy(() =>
+  import('./three/SurvivalArenaGame').then((m) => ({ default: m.SurvivalArenaGame }))
+);
+const TreasureHuntGame = lazy(() =>
+  import('./three/TreasureHuntGame').then((m) => ({ default: m.TreasureHuntGame }))
+);
+const TurboRaceGame = lazy(() =>
+  import('./three/TurboRaceGame').then((m) => ({ default: m.TurboRaceGame }))
+);
+const VehicleRallyGame = lazy(() =>
+  import('./three/VehicleRallyGame').then((m) => ({ default: m.VehicleRallyGame }))
+);
 import {
   GameHUDState,
   GameModeType,
@@ -471,20 +498,22 @@ export default function App() {
     return (
       <div className="fixed inset-0 h-[100dvh] w-screen overflow-hidden bg-slate-950">
         {renderSaveIndicator()}
-        <ObbyCanvas
-          key={`obby-${playingWorldId}-${playingDifficulty}-${runSeed}`}
-          level={activeLevel}
-          student={activeStudent}
-          mobileInputRef={mobileInputRef}
-          rotateCameraSignal={rotateCameraSignal}
-          paused={Boolean(trapFeedback) || hud.victory}
-          onHudUpdate={setHud}
-          onTrapTriggered={(trap) => setTrapFeedback(trap)}
-          onProgressEvent={handleProgressEvent}
-          onVictory={() => {
-            void refreshStudentsFromCloud();
-          }}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Torre Obby 3D..." />}>
+          <ObbyCanvas
+            key={`obby-${playingWorldId}-${playingDifficulty}-${runSeed}`}
+            level={activeLevel}
+            student={activeStudent}
+            mobileInputRef={mobileInputRef}
+            rotateCameraSignal={rotateCameraSignal}
+            paused={Boolean(trapFeedback) || hud.victory}
+            onHudUpdate={setHud}
+            onTrapTriggered={(trap) => setTrapFeedback(trap)}
+            onProgressEvent={handleProgressEvent}
+            onVictory={() => {
+              void refreshStudentsFromCloud();
+            }}
+          />
+        </Suspense>
 
         <GameHUD
           student={activeStudent}
@@ -513,15 +542,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <SurvivalArenaGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Arena Sobrevivência..." />}>
+          <SurvivalArenaGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -531,15 +562,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <TurboRaceGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Corrida Turbo..." />}>
+          <TurboRaceGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -549,16 +582,18 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <VehicleRallyGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          multiplayerSession={multiplayerSession?.mode === 'kart' ? multiplayerSession : undefined}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Corrida de Kart PA-458..." />}>
+          <VehicleRallyGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            multiplayerSession={multiplayerSession?.mode === 'kart' ? multiplayerSession : undefined}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -568,15 +603,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <MathPenaltyGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Estádio do Caeté..." />}>
+          <MathPenaltyGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -586,15 +623,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <CaeteBoatGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Rio Caeté..." />}>
+          <CaeteBoatGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -604,15 +643,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <RisingTideGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Praia de Ajuruteua..." />}>
+          <RisingTideGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -622,15 +663,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <MathRunnerGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Corredor Multiplicador..." />}>
+          <MathRunnerGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -640,15 +683,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <PropHuntGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Esconde-Esconde..." />}>
+          <PropHuntGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -658,15 +703,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <TreasureHuntGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Caça ao Tesouro..." />}>
+          <TreasureHuntGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -676,15 +723,17 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <BattleRoyaleGame
-          student={activeStudent}
-          worldId={playingWorldId}
-          difficulty={playingDifficulty}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={handleProgressEvent}
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Batalha Royale Edu..." />}>
+          <BattleRoyaleGame
+            student={activeStudent}
+            worldId={playingWorldId}
+            difficulty={playingDifficulty}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={handleProgressEvent}
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }
@@ -694,22 +743,24 @@ export default function App() {
     return (
       <>
         {renderSaveIndicator()}
-        <MathDuel1v1Game
-          student={activeStudent}
-          session={multiplayerSession}
-          muted={muted}
-          onToggleMute={handleToggleMute}
-          onProgressEvent={(ev) =>
-            handleProgressEvent({
-              xpGain: ev.xpDelta,
-              coinsGain: ev.coinsDelta,
-              answeredDelta: ev.isCorrect !== undefined ? 1 : 0,
-              correctDelta: ev.isCorrect ? 1 : 0,
-              streak: ev.streakCount ?? 0,
-            })
-          }
-          onExit={handleExitGame}
-        />
+        <Suspense fallback={<ModeLoadingSplash label="Carregando Duelo Matemático 1v1..." />}>
+          <MathDuel1v1Game
+            student={activeStudent}
+            session={multiplayerSession}
+            muted={muted}
+            onToggleMute={handleToggleMute}
+            onProgressEvent={(ev) =>
+              handleProgressEvent({
+                xpGain: ev.xpDelta,
+                coinsGain: ev.coinsDelta,
+                answeredDelta: ev.isCorrect !== undefined ? 1 : 0,
+                correctDelta: ev.isCorrect ? 1 : 0,
+                streak: ev.streakCount ?? 0,
+              })
+            }
+            onExit={handleExitGame}
+          />
+        </Suspense>
       </>
     );
   }

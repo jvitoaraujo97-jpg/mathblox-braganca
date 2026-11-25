@@ -94,9 +94,18 @@ export function getActiveGraphicsPreset(quality?: GraphicsQuality): GraphicsQual
   return GRAPHICS_PRESETS[quality ?? getGraphicsQuality()];
 }
 
+export function isMobileGpuTarget(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.innerWidth < 768 ||
+    'ontouchstart' in window ||
+    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)
+  );
+}
+
 /**
  * Creates a standardized PBR WebGLRenderer configured with ACESFilmicToneMapping,
- * SRGBColorSpace, PCFSoftShadowMap and mobile DPR/shadow scaling.
+ * SRGBColorSpace, mobile pixelRatio capping (<= 1.5x on Retina phones), and light mobile shadows.
  */
 export function createPbrRenderer(
   container: HTMLElement,
@@ -107,6 +116,7 @@ export function createPbrRenderer(
   maxAnisotropy: number;
 } {
   const preset = getActiveGraphicsPreset(quality);
+  const isMobile = isMobileGpuTarget();
   const width = container.clientWidth || window.innerWidth;
   const height = container.clientHeight || window.innerHeight;
 
@@ -115,18 +125,19 @@ export function createPbrRenderer(
     powerPreference: 'high-performance',
   });
   renderer.setSize(width, height);
+  const maxDprForDevice = isMobile ? Math.min(preset.maxDpr, 1.5) : Math.min(preset.maxDpr, 2);
   renderer.setPixelRatio(
-    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.maxDpr)
+    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDprForDevice)
   );
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = !isSoftwareGl && preset.shadows;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
   container.appendChild(renderer.domElement);
 
-  const maxAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const maxAnisotropy = Math.min(isMobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
   return { renderer, preset, maxAnisotropy };
 }
 
@@ -233,10 +244,12 @@ export function setupTropicalEnvironment(
   );
   scene.add(hemiLight);
 
+  const isMobile = isMobileGpuTarget();
+  const shadowSize = isMobile ? Math.min(preset.shadowMapSize, 1024) : preset.shadowMapSize;
   const sunLight = new THREE.DirectionalLight(0xfffbeb, options.sunIntensity ?? 1.38);
   sunLight.position.copy(sunOffset);
   sunLight.castShadow = !isSoftwareGl && preset.shadows;
-  sunLight.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
+  sunLight.shadow.mapSize.set(shadowSize, shadowSize);
   sunLight.shadow.camera.near = 4;
   sunLight.shadow.camera.far = 140;
   sunLight.shadow.camera.left = -shadowFrustum;

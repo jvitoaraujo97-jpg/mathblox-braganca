@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Coins,
@@ -16,21 +16,28 @@ import {
   countClaimableDailyMissions,
   subscribeDailyMissions,
 } from '../data/missionsAndTitles';
+import { updatePresenceAppearance } from '../services/presenceService';
 import { getJerseyConfig } from '../three/jerseyBuilder';
-import { SocialPlaza3D } from '../three/SocialPlaza3D';
 import {
   GameModeType,
   MultiplayerSessionConfig,
   StudentProfile,
   TowerDifficulty,
 } from '../types/game';
-import { AvatarShop3D } from './AvatarShop3D';
 import { AudioSettingsButton } from './AudioSettingsModal';
 import { DailyMissionsModal } from './DailyMissionsModal';
 import { DailyWheelModal } from './DailyWheelModal';
 import { GameModeSelector } from './GameModeSelector';
 import { LeaderboardPanel } from './LeaderboardModal';
+import { ModeLoadingSplash } from './LoadingSplash';
 import { MultiplayerLobbyModal } from './MultiplayerLobbyModal';
+
+const SocialPlaza3D = lazy(() =>
+  import('../three/SocialPlaza3D').then((m) => ({ default: m.SocialPlaza3D }))
+);
+const AvatarShop3D = lazy(() =>
+  import('./AvatarShop3D').then((m) => ({ default: m.AvatarShop3D }))
+);
 
 interface StudentHubProps {
   student: StudentProfile;
@@ -121,10 +128,15 @@ export function StudentHub({
       ? Math.round((student.questionsCorrect / student.questionsAnswered) * 100)
       : 0;
 
+  const handleUpdateStudentWithPresence = async (updated: StudentProfile) => {
+    updatePresenceAppearance(updated);
+    await onUpdateStudent(updated);
+  };
+
   const handleSaveSchool = () => {
     const trimmed = schoolInput.trim();
     if (!trimmed) return;
-    onUpdateStudent({
+    void handleUpdateStudentWithPresence({
       ...student,
       school: trimmed,
     });
@@ -134,26 +146,35 @@ export function StudentHub({
   if (activeTab === 'praca') {
     return (
       <>
-        <SocialPlaza3D
-          student={student}
-          allStudents={allStudents}
-          onUpdateStudent={onUpdateStudent}
-          onEnterGameMode={(mode) => onStartMode(mode, student.worldId, 'gold')}
-          onOpenModes={() => setActiveTab('modalidades')}
-          onOpenShop={() => setActiveTab('loja')}
-          onOpenRanking={() => setActiveTab('ranking')}
-          onOpenMultiplayer={() => setMultiplayerOpen(true)}
-          onOpenMissions={() => setMissionsOpen(true)}
-          onOpenWheel={() => setWheelOpen(true)}
-          onLogout={onLogout}
-        />
+        <Suspense
+          fallback={
+            <ModeLoadingSplash
+              label="Carregando Praça da Bandeira..."
+              subtitle="Preparando cenário 3D de Bragança-PA"
+            />
+          }
+        >
+          <SocialPlaza3D
+            student={student}
+            allStudents={allStudents}
+            onUpdateStudent={handleUpdateStudentWithPresence}
+            onEnterGameMode={(mode) => onStartMode(mode, student.worldId, 'gold')}
+            onOpenModes={() => setActiveTab('modalidades')}
+            onOpenShop={() => setActiveTab('loja')}
+            onOpenRanking={() => setActiveTab('ranking')}
+            onOpenMultiplayer={() => setMultiplayerOpen(true)}
+            onOpenMissions={() => setMissionsOpen(true)}
+            onOpenWheel={() => setWheelOpen(true)}
+            onLogout={onLogout}
+          />
+        </Suspense>
 
         {/* Modais: Roleta Diária, Missões Diárias & Títulos + Arena Multiplayer */}
         {wheelOpen && (
           <DailyWheelModal
             student={student}
             onUpdateStudent={async (updated) => {
-              await onUpdateStudent(updated);
+              await handleUpdateStudentWithPresence(updated);
             }}
             onClose={() => setWheelOpen(false)}
           />
@@ -164,7 +185,7 @@ export function StudentHub({
           student={student}
           onClose={() => setMissionsOpen(false)}
           onUpdateStudent={async (updated) => {
-            await onUpdateStudent(updated);
+            await handleUpdateStudentWithPresence(updated);
           }}
         />
 
@@ -406,7 +427,21 @@ export function StudentHub({
         {/* ABA 3: LOJA & VESTIÁRIO DE TIMES 3D */}
         {activeTab === 'loja' && (
           <div className="mt-5">
-            <AvatarShop3D student={student} onUpdateStudent={onUpdateStudent} />
+            <Suspense
+              fallback={
+                <div className="flex min-h-[360px] flex-col items-center justify-center gap-3 rounded-3xl border border-slate-800 bg-slate-900/90 p-8 text-center">
+                  <div className="h-10 w-10 animate-spin rounded-full border-4 border-sky-400/25 border-t-amber-400" />
+                  <p className="font-display text-sm font-black text-white">
+                    Carregando Vestiário 3D...
+                  </p>
+                </div>
+              }
+            >
+              <AvatarShop3D
+                student={student}
+                onUpdateStudent={handleUpdateStudentWithPresence}
+              />
+            </Suspense>
           </div>
         )}
 

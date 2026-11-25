@@ -3,10 +3,16 @@ import * as THREE from 'three';
 import {
   ArrowLeft,
   Bot,
+  Check,
   CheckCircle2,
   Coins,
+  Copy,
+  Crown,
   Eye,
+  Globe,
+  KeyRound,
   Lock,
+  Play,
   Radio,
   RotateCcw,
   Search,
@@ -37,6 +43,7 @@ import { logQuestionAttempt } from '../services/researchTelemetry';
 import { getSupabaseClient } from '../services/storageService';
 import { isXpBoostActive } from '../data/dailyWheel';
 import { generateBragancaBots } from '../services/botSimulator';
+import { generatePrivateRoomCode } from '../services/multiplayerService';
 
 interface PropHuntGameProps {
   student: StudentProfile;
@@ -201,15 +208,27 @@ export function PropHuntGame({
     cameraYawDelta: 0,
   });
 
-  // Pre-match Lobby State (includes 'waiting' for 8s Multiplayer Auto-Bot fill)
+  // Pre-match Lobby State (Manual Host Start + Guest Ready + Synchronized 3-2-1-VAI!)
   const [screen, setScreen] = useState<'lobby' | 'waiting' | 'playing' | 'finished'>('lobby');
   const [selectedRole, setSelectedRole] = useState<PlayerRole>('prop');
   const [matchMode, setMatchMode] = useState<MatchMode>('bots');
   const [roomCode, setRoomCode] = useState('PUBLIC');
+  const [isRoomCreator, setIsRoomCreator] = useState(false);
   const [roomCodeInput, setRoomCodeInput] = useState('');
-  const [lobbyCountdown, setLobbyCountdown] = useState(8);
-  const [lobbyHumans, setLobbyHumans] = useState<{ id: string; name: string; school: string }[]>([]);
+  const [fillWithBots, setFillWithBots] = useState(true);
+  const [myReady, setMyReady] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [syncTargetMs, setSyncTargetMs] = useState<number | null>(null);
+  const [syncDisplay, setSyncDisplay] = useState<'3' | '2' | '1' | 'VAI!' | null>(null);
+  const [lobbyHumans, setLobbyHumans] = useState<
+    { id: string; name: string; school: string; isHost?: boolean; ready?: boolean; joinedAt: number }[]
+  >([]);
   const [restartTick, setRestartTick] = useState(0);
+  const propLobbyBridgeRef = useRef<{
+    setReady: (ready: boolean) => void;
+    triggerSyncStart: () => void;
+  } | null>(null);
+  const lastSyncBeepRef = useRef<string | null>(null);
 
   // Live HUD State
   const [timeLeft, setTimeLeft] = useState(MATCH_TOTAL_SEC);
@@ -334,61 +353,217 @@ export function PropHuntGame({
     }
   };
 
-  // Multiplayer Waiting Room Presence + 8-Second Auto-Fill Bots Countdown
+  // Multiplayer Waiting Room Presence (NO AUTO-START! Host manual start + Synced 3-2-1-VAI!)
   useEffect(() => {
     if (screen !== 'waiting') return;
-    setLobbyCountdown(8);
-    setLobbyHumans([{ id: student.id, name: student.name, school: student.school }]);
+
+    type PropLobbyMember = {
+      id: string;
+      name: string;
+      school: string;
+      isHost?: boolean;
+      ready?: boolean;
+      joinedAt: number;
+    };
+
+    let currentLocal: PropLobbyMember = {
+      id: student.id,
+      name: student.name,
+      school: student.school,
+      isHost: isRoomCreator,
+      ready: isRoomCreator,
+      joinedAt: Date.now(),
+    };
+    setFillWithBots(true);
+    setMyReady(isRoomCreator);
+    setSyncTargetMs(null);
+    setSyncDisplay(null);
+    lastSyncBeepRef.current = null;
+
+    const membersMap = new Map<string, PropLobbyMember>([[currentLocal.id, currentLocal]]);
+    const emitMembers = () => {
+      const sorted = Array.from(membersMap.values())
+        .sort((a, b) => a.joinedAt - b.joinedAt)
+        .slice(0, 6);
+      setLobbyHumans(sorted);
+    };
+    emitMembers();
 
     const supabase = getSupabaseClient();
     const channelName = `prop_hunt_lobby_${roomCode.toUpperCase() || 'PUBLIC'}`;
     const ch = supabase
       ? supabase.channel(channelName, {
-          config: { presence: { key: student.id } },
+          config: { presence: { key: student.id }, broadcast: { self: false } },
         })
       : null;
 
+    let bc: BroadcastChannel | null = null;
+    let started = false;
+    let countdownTimer: number | null = null;
+
+    const launchPropHunt = () => {
+      if (started) return;
+      started = true;
+      setSyncTargetMs(null);
+      setSyncDisplay(null);
+      setDisguiseLabel(null);
+      setPositionLocked(false);
+      soundEngine.playTurboBoost();
+      setScreen('playing');
+    };
+
+    const scheduleSyncLaunch = (startAtMs: number) => {
+      if (started || countdownTimer !== null) return;
+      setSyncTargetMs(startAtMs);
+      const waitMs = Math.max(0, Math.min(3500, startAtMs - Date.now()));
+      countdownTimer = window.setTimeout(() => {
+        countdownTimer = null;
+        launchPropHunt();
+      }, waitMs);
+    };
+
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      bc = new BroadcastChannel(channelName);
+      bc.onmessage = (ev) => {
+        const msg = ev.data as {
+          type?: string;
+          member?: PropLobbyMember;
+          id?: string;
+          startAtMs?: number;
+        };
+        if (!msg) return;
+        if ((msg.type === 'ph:join' || msg.type === 'ph:ready') && msg.member) {
+          membersMap.set(msg.member.id, msg.member);
+          emitMembers();
+          if (msg.type === 'ph:join' && msg.member.id !== currentLocal.id) {
+            bc?.postMessage({ type: 'ph:ack', member: currentLocal });
+          }
+        } else if (msg.type === 'ph:ack' && msg.member) {
+          membersMap.set(msg.member.id, msg.member);
+          emitMembers();
+        } else if (msg.type === 'ph:leave' && msg.id) {
+          membersMap.delete(msg.id);
+          emitMembers();
+        } else if (msg.type === 'ph:countdown' && msg.startAtMs) {
+          scheduleSyncLaunch(msg.startAtMs);
+        }
+      };
+      bc.postMessage({ type: 'ph:join', member: currentLocal });
+    }
+
     if (ch) {
       ch.on('presence', { event: 'sync' }, () => {
-        const state = ch.presenceState<{ id: string; name: string; school: string }>();
-        const list: { id: string; name: string; school: string }[] = [
-          { id: student.id, name: student.name, school: student.school },
-        ];
+        const state = ch.presenceState<PropLobbyMember>();
+        membersMap.clear();
+        membersMap.set(currentLocal.id, currentLocal);
         Object.values(state).forEach((entries) => {
           entries.forEach((p) => {
-            if (p && p.id && p.id !== student.id && !list.some((x) => x.id === p.id)) {
-              list.push({ id: p.id, name: p.name, school: p.school });
+            if (p && p.id && p.id !== currentLocal.id) {
+              membersMap.set(p.id, {
+                id: p.id,
+                name: p.name,
+                school: p.school,
+                isHost: p.isHost,
+                ready: p.ready,
+                joinedAt: p.joinedAt || Date.now(),
+              });
             }
           });
         });
-        setLobbyHumans(list.slice(0, 6));
-      }).subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await ch.track({ id: student.id, name: student.name, school: student.school });
-        }
-      });
+        emitMembers();
+      })
+        .on('broadcast', { event: 'ph_countdown' }, ({ payload }) => {
+          const p = payload as { startAtMs?: number };
+          if (p?.startAtMs) {
+            scheduleSyncLaunch(p.startAtMs);
+          }
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED') {
+            await ch.track(currentLocal);
+          }
+        });
     }
 
-    const interval = window.setInterval(() => {
-      setLobbyCountdown((prev) => {
-        if (prev <= 1) {
-          setDisguiseLabel(null);
-          setPositionLocked(false);
-          setScreen('playing');
-          return 0;
+    propLobbyBridgeRef.current = {
+      setReady: (ready: boolean) => {
+        currentLocal = { ...currentLocal, ready };
+        membersMap.set(currentLocal.id, currentLocal);
+        emitMembers();
+        try {
+          bc?.postMessage({ type: 'ph:ready', member: currentLocal });
+        } catch {
+          // Ignore
         }
-        return prev - 1;
-      });
-    }, 1000);
+        if (ch) {
+          void ch.track(currentLocal).catch(() => {});
+        }
+      },
+      triggerSyncStart: () => {
+        const startAtMs = Date.now() + 3000;
+        try {
+          bc?.postMessage({ type: 'ph:countdown', startAtMs });
+        } catch {
+          // Ignore
+        }
+        if (ch) {
+          void ch
+            .send({
+              type: 'broadcast',
+              event: 'ph_countdown',
+              payload: { startAtMs },
+            })
+            .catch(() => {});
+        }
+        scheduleSyncLaunch(startAtMs);
+      },
+    };
 
     return () => {
-      window.clearInterval(interval);
+      propLobbyBridgeRef.current = null;
+      if (countdownTimer !== null) {
+        window.clearTimeout(countdownTimer);
+      }
+      if (bc) {
+        try {
+          bc.postMessage({ type: 'ph:leave', id: currentLocal.id });
+        } catch {
+          // Ignore
+        }
+        bc.close();
+      }
       if (ch && supabase) {
         void ch.untrack().catch(() => {});
         void supabase.removeChannel(ch);
       }
     };
-  }, [screen, roomCode, student.id, student.name, student.school]);
+  }, [screen, roomCode, isRoomCreator, student.id, student.name, student.school]);
+
+  // Synchronized 3-2-1-VAI countdown visual tick for Prop Hunt lobby
+  useEffect(() => {
+    if (!syncTargetMs) {
+      setSyncDisplay(null);
+      lastSyncBeepRef.current = null;
+      return;
+    }
+    const tickLabel = () => {
+      const rem = syncTargetMs - Date.now();
+      let label: '3' | '2' | '1' | 'VAI!';
+      if (rem > 2000) label = '3';
+      else if (rem > 1000) label = '2';
+      else if (rem > 220) label = '1';
+      else label = 'VAI!';
+      setSyncDisplay(label);
+      if (lastSyncBeepRef.current !== label) {
+        lastSyncBeepRef.current = label;
+        if (label === 'VAI!') soundEngine.playTurboBoost();
+        else soundEngine.playGateProximity();
+      }
+    };
+    tickLabel();
+    const iv = window.setInterval(tickLabel, 90);
+    return () => window.clearInterval(iv);
+  }, [syncTargetMs]);
 
   // Cooldown & Radar timer UI tick
   useEffect(() => {
@@ -1529,35 +1704,74 @@ export function PropHuntGame({
               <span>🤖 Jogar Agora (Contra Bots)</span>
             </button>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-black text-sky-300">
-                  <Users className="h-4 w-4" />
-                  Sala Multiplayer Online (Tempo Real)
-                </span>
-                <span className="text-[10px] font-bold text-slate-400">
-                  Vagas livres completadas por Bots
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={6}
-                  value={roomCodeInput}
-                  onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-                  placeholder="Código (ex: 1234 ou vazio = Pública)"
-                  className="min-h-[40px] flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-white outline-none focus:border-sky-400"
-                />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/75 p-3.5">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-black text-emerald-300">
+                    <Globe className="h-4 w-4" />
+                    Sala Pública Online
+                  </span>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Sala de espera sem tempo limite — o anfitrião escolhe a hora de iniciar!
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
                     setMatchMode('multiplayer');
-                    setRoomCode(roomCodeInput.trim() || 'PUBLIC');
+                    setRoomCode('PUBLIC');
+                    setIsRoomCreator(false);
                     setScreen('waiting');
                   }}
-                  className="min-h-[40px] rounded-xl bg-sky-500 px-4 text-xs font-black text-slate-950 hover:bg-sky-400"
+                  className="mt-3 min-h-[40px] w-full rounded-xl bg-emerald-500 px-3 text-xs font-black text-slate-950 hover:bg-emerald-400"
                 >
-                  Entrar na Sala
+                  Entrar na Sala Pública
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950/75 p-3.5 space-y-2.5">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-black text-sky-300">
+                    <KeyRound className="h-4 w-4" />
+                    Sala Privada (4 Dígitos)
+                  </span>
+                  <div className="mt-2 flex gap-1.5">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={4}
+                      value={roomCodeInput}
+                      onChange={(e) => setRoomCodeInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                      placeholder="Ex: 4829"
+                      className="min-h-[38px] w-full rounded-xl border border-slate-700 bg-slate-900 px-2.5 font-mono text-xs font-bold tracking-widest text-white outline-none focus:border-sky-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={roomCodeInput.length !== 4}
+                      onClick={() => {
+                        setMatchMode('multiplayer');
+                        setRoomCode(roomCodeInput);
+                        setIsRoomCreator(false);
+                        setScreen('waiting');
+                      }}
+                      className="min-h-[38px] shrink-0 rounded-xl bg-sky-500 px-3 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-45"
+                    >
+                      Entrar
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = generatePrivateRoomCode();
+                    setMatchMode('multiplayer');
+                    setRoomCode(code);
+                    setIsRoomCreator(true);
+                    setScreen('waiting');
+                  }}
+                  className="min-h-[38px] w-full rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-extrabold text-cyan-200 hover:bg-cyan-400 hover:text-slate-950"
+                >
+                  Criar Sala Privada
                 </button>
               </div>
             </div>
@@ -1568,57 +1782,161 @@ export function PropHuntGame({
   }
 
   // ===========================================================================
-  // MULTIPLAYER WAITING ROOM (8s AUTO-BOT FILL + PLAY NOW WITH BOTS)
+  // MULTIPLAYER WAITING ROOM (MANUAL HOST START + SYNCED 3-2-1-VAI COUNTDOWN)
   // ===========================================================================
   if (screen === 'waiting') {
     const targetSlots = 5;
+    const explicitHost = lobbyHumans.find((h) => h.isHost);
+    const resolvedHostId =
+      isRoomCreator
+        ? student.id
+        : explicitHost
+          ? explicitHost.id
+          : [...lobbyHumans].sort((a, b) => a.id.localeCompare(b.id))[0]?.id || student.id;
+    const isHost = resolvedHostId === student.id;
+
     const missingBots = Math.max(0, targetSlots - lobbyHumans.length);
-    const previewBots = generateBragancaBots(
-      missingBots,
-      worldId,
-      lobbyHumans.map((h) => h.name),
-      1042 + roomCode.length
-    );
+    const previewBots =
+      isHost && fillWithBots
+        ? generateBragancaBots(
+            missingBots,
+            worldId,
+            lobbyHumans.map((h) => h.name),
+            1042 + roomCode.length
+          )
+        : [];
 
     return (
       <div className="fixed inset-0 flex items-center justify-center overflow-y-auto bg-gradient-to-b from-slate-950 via-indigo-950/60 to-slate-950 p-4">
-        <div className="w-full max-w-lg rounded-3xl border border-sky-400/40 bg-slate-900/95 p-5 sm:p-6 shadow-2xl space-y-4">
-          <div className="flex items-center justify-between gap-2">
+        <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-sky-400/40 bg-slate-900/95 p-5 sm:p-6 shadow-2xl space-y-4">
+          {/* Synchronized 3-2-1-VAI Countdown Overlay */}
+          {syncDisplay && (
+            <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-slate-950/90 backdrop-blur-md">
+              <p className="text-xs font-extrabold uppercase tracking-widest text-indigo-300">
+                Prop Hunt Sincronizado · Preparar!
+              </p>
+              <div
+                key={syncDisplay}
+                className={`mt-3 font-display text-7xl sm:text-8xl font-black ${
+                  syncDisplay === 'VAI!' ? 'text-emerald-400 scale-110' : 'text-amber-300'
+                }`}
+              >
+                {syncDisplay}
+              </div>
+              <p className="mt-3 text-xs font-semibold text-slate-300">
+                Iniciando o Esconde-Esconde em todos os dispositivos...
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
-                Sala Online · {roomCode === 'PUBLIC' ? 'Fila Pública' : `Código #${roomCode}`}
+                Sala de Espera · 🎭 Esconde-Esconde (Prop Hunt)
               </p>
-              <h2 className="font-display text-xl font-black text-white">
-                🎭 Esconde-Esconde (Prop Hunt)
-              </h2>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                {roomCode === 'PUBLIC' ? (
+                  <h2 className="font-display text-xl font-black text-white">
+                    Sala Pública Aberta
+                  </h2>
+                ) : (
+                  <>
+                    <span className="rounded-xl border border-sky-400/50 bg-sky-500/15 px-3 py-1 font-mono text-2xl font-black tracking-[0.22em] text-white">
+                      {roomCode}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(roomCode).catch(() => {});
+                        setCopiedCode(true);
+                        window.setTimeout(() => setCopiedCode(false), 1600);
+                      }}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-sky-400/40 bg-slate-800 px-3 py-1.5 text-xs font-bold text-sky-300 hover:bg-slate-700"
+                    >
+                      {copiedCode ? (
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      <span>{copiedCode ? 'Copiado!' : 'Copiar Código'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-            <div className="rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 py-1.5 text-center">
-              <p className="text-[9px] font-bold text-amber-200">Auto-Bots em</p>
-              <p className="font-mono text-base font-black text-amber-300 tabular-nums">
-                {lobbyCountdown}s
-              </p>
+
+            <div className="flex items-center gap-2">
+              <div className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-center">
+                <p className="text-[9px] font-bold text-slate-400">Conectados</p>
+                <p className="font-mono text-sm font-black text-emerald-400 tabular-nums">
+                  {lobbyHumans.length}/{targetSlots}
+                </p>
+              </div>
+              <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/15 px-3 py-1.5 text-center">
+                <p className="text-[9px] font-bold text-indigo-200">Início</p>
+                <p className="text-xs font-black text-white">Manual</p>
+              </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {lobbyHumans.map((h) => (
-              <div
-                key={h.id}
-                className="flex items-center justify-between rounded-xl border border-cyan-400/40 bg-cyan-950/30 px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-xs font-extrabold text-white">
-                    {h.name} {h.id === student.id ? '(Você)' : ''}
+          {isHost && (
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-950/75 px-4 py-3 hover:border-sky-400/40">
+              <div className="flex items-center gap-2.5">
+                <Bot className="h-4 w-4 shrink-0 text-amber-300" />
+                <div>
+                  <p className="text-xs font-extrabold text-white">
+                    🤖 Completar vagas vazias com Bots
                   </p>
-                  <p className="truncate text-[10px] text-slate-400">{h.school}</p>
+                  <p className="text-[11px] text-slate-400">
+                    {fillWithBots
+                      ? `+${missingBots} Bots de Bragança completam a praça ao iniciar.`
+                      : 'Iniciar apenas com os jogadores conectados na sala.'}
+                  </p>
                 </div>
-                <span className="text-[10px] font-bold text-emerald-400">Online</span>
               </div>
-            ))}
+              <input
+                type="checkbox"
+                checked={fillWithBots}
+                onChange={(e) => setFillWithBots(e.target.checked)}
+                className="h-5 w-5 rounded border-slate-600 accent-emerald-400"
+              />
+            </label>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {lobbyHumans.map((h) => {
+              const isMemberHost = h.id === resolvedHostId;
+              return (
+                <div
+                  key={h.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-cyan-400/40 bg-cyan-950/30 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-extrabold text-white">
+                      {h.name} {h.id === student.id ? '(Você)' : ''}
+                    </p>
+                    <p className="truncate text-[10px] text-slate-400">{h.school}</p>
+                  </div>
+                  {isMemberHost ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                      <Crown className="h-3 w-3" />
+                      Anfitrião
+                    </span>
+                  ) : h.ready ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-black text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Pronto
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold text-slate-400">Na sala</span>
+                  )}
+                </div>
+              );
+            })}
             {previewBots.map((b) => (
               <div
                 key={b.id}
-                className="flex items-center justify-between rounded-xl border border-dashed border-slate-700 bg-slate-950/50 px-3 py-2 opacity-85"
+                className="flex items-center justify-between rounded-xl border border-dashed border-slate-700 bg-slate-950/50 px-3 py-2 opacity-80"
               >
                 <div className="min-w-0">
                   <p className="flex items-center gap-1.5 truncate text-xs font-bold text-slate-200">
@@ -1629,10 +1947,16 @@ export function PropHuntGame({
                   </p>
                   <p className="truncate text-[10px] text-slate-400">{b.school}</p>
                 </div>
-                <span className="text-[10px] font-bold text-slate-400">Pronto</span>
+                <span className="text-[10px] font-bold text-slate-400">Vaga livre</span>
               </div>
             ))}
           </div>
+
+          {!isHost && (
+            <div className="rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5 text-center text-xs font-bold text-sky-200">
+              ⏳ Aguardando o anfitrião iniciar a partida...
+            </div>
+          )}
 
           <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-2 border-t border-slate-800">
             <button
@@ -1642,18 +1966,36 @@ export function PropHuntGame({
             >
               Voltar
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDisguiseLabel(null);
-                setPositionLocked(false);
-                setScreen('playing');
-              }}
-              className="flex flex-1 min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-105 active:scale-[0.98]"
-            >
-              <Bot className="h-4 w-4" />
-              <span>🤖 Jogar Agora (Completar com Bots)</span>
-            </button>
+
+            {isHost ? (
+              <button
+                type="button"
+                disabled={syncTargetMs !== null}
+                onClick={() => propLobbyBridgeRef.current?.triggerSyncStart()}
+                className="flex flex-1 min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-2.5 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg hover:brightness-105 active:scale-[0.98] disabled:opacity-45"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>▶️ Iniciar Partida Agora</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !myReady;
+                  setMyReady(next);
+                  soundEngine.playClick();
+                  propLobbyBridgeRef.current?.setReady(next);
+                }}
+                className={`flex flex-1 min-h-[46px] items-center justify-center gap-2 rounded-xl px-4 py-2.5 font-display text-xs sm:text-sm font-black shadow-lg active:scale-[0.98] ${
+                  myReady
+                    ? 'border border-emerald-400 bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30'
+                    : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{myReady ? '✅ Pronto! (Cancelar)' : '✅ Estou Pronto'}</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1759,12 +2101,12 @@ export function PropHuntGame({
         )}
       </div>
 
-      {/* Role Action Buttons strictly in Safe Zone (bottom >= 115px, left of Jump button) */}
+      {/* Role Action Buttons stacked cleanly in mid-right column above Jump button (zero overlap!) */}
       {screen === 'playing' && !activeQuestion && (
         <div
           style={{
-            bottom: 'calc(114px + env(safe-area-inset-bottom))',
-            right: '104px',
+            bottom: 'calc(195px + env(safe-area-inset-bottom))',
+            right: '14px',
           }}
           className="pointer-events-auto fixed z-[55] flex flex-col items-end gap-2"
         >
@@ -1775,7 +2117,7 @@ export function PropHuntGame({
                 onClick={() => {
                   morphActionRef.current = true;
                 }}
-                className="flex min-h-[44px] items-center gap-1.5 rounded-2xl border-2 border-fuchsia-300/80 bg-fuchsia-600/90 px-3.5 py-2 font-display text-xs font-black text-white shadow-xl active:scale-95"
+                className="flex min-h-[40px] items-center gap-1.5 rounded-2xl border-2 border-fuchsia-300/80 bg-fuchsia-600/90 px-3 py-1.5 font-display text-[11px] font-black text-white shadow-xl active:scale-95"
               >
                 <span>🎭</span>
                 <span>{nearbyPropLabel ? `Virar ${nearbyPropLabel}` : 'Virar Objeto'}</span>
@@ -1788,14 +2130,14 @@ export function PropHuntGame({
                     setPositionLocked((v) => !v);
                     soundEngine.playClick();
                   }}
-                  className={`flex min-h-[40px] items-center gap-1.5 rounded-2xl border px-3.5 py-1.5 text-xs font-black shadow-xl active:scale-95 ${
+                  className={`flex min-h-[38px] items-center gap-1.5 rounded-2xl border px-3 py-1.5 text-[11px] font-black shadow-xl active:scale-95 ${
                     positionLocked
                       ? 'border-emerald-300 bg-emerald-500 text-slate-950'
                       : 'border-white/25 bg-slate-900/90 text-white'
                   }`}
                 >
                   {positionLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                  <span>{positionLocked ? 'Camuflagem Travada' : 'Travar Posição'}</span>
+                  <span>{positionLocked ? 'Travado' : 'Travar Posição'}</span>
                 </button>
               )}
 
@@ -1803,13 +2145,13 @@ export function PropHuntGame({
                 type="button"
                 onClick={openMathPowerQuestion}
                 disabled={powerCooldownSec > 0}
-                className="flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-sky-300/70 bg-sky-600/90 px-3.5 py-2 text-xs font-black text-white shadow-xl active:scale-95 disabled:opacity-50"
+                className="flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-sky-300/70 bg-sky-600/90 px-3 py-1.5 text-[11px] font-black text-white shadow-xl active:scale-95 disabled:opacity-50"
               >
-                <Wind className="h-4 w-4" />
+                <Wind className="h-3.5 w-3.5" />
                 <span>
                   {powerCooldownSec > 0
                     ? `Fumaça (${powerCooldownSec}s)`
-                    : '💨 Bomba de Fumaça (Questão)'}
+                    : '💨 Bomba de Fumaça'}
                 </span>
               </button>
             </>
@@ -1820,7 +2162,7 @@ export function PropHuntGame({
                 onClick={() => {
                   investigateActionRef.current = true;
                 }}
-                className="flex min-h-[48px] items-center gap-1.5 rounded-2xl border-2 border-amber-300/90 bg-amber-400 px-4 py-2 font-display text-xs sm:text-sm font-black text-slate-950 shadow-xl active:scale-95"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-2xl border-2 border-amber-300/90 bg-amber-400 px-3.5 py-2 font-display text-xs font-black text-slate-950 shadow-xl active:scale-95"
               >
                 <Search className="h-4 w-4 stroke-[3]" />
                 <span>🔍 Investigar</span>
@@ -1830,13 +2172,13 @@ export function PropHuntGame({
                 type="button"
                 onClick={openMathPowerQuestion}
                 disabled={powerCooldownSec > 0}
-                className="flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-cyan-300/80 bg-cyan-500/90 px-3.5 py-2 text-xs font-black text-slate-950 shadow-xl active:scale-95 disabled:opacity-50"
+                className="flex min-h-[38px] items-center gap-1.5 rounded-2xl border border-cyan-300/80 bg-cyan-500/90 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-xl active:scale-95 disabled:opacity-50"
               >
-                <Radio className="h-4 w-4" />
+                <Radio className="h-3.5 w-3.5" />
                 <span>
                   {powerCooldownSec > 0
                     ? `Radar (${powerCooldownSec}s)`
-                    : '📡 Radar Sonoro (Questão)'}
+                    : '📡 Radar Sonoro'}
                 </span>
               </button>
             </>
@@ -1846,12 +2188,7 @@ export function PropHuntGame({
 
       {/* Mobile Joystick + Safe-Zone Jump Button */}
       {screen === 'playing' && !activeQuestion && (
-        <MobileControls
-          inputRef={mobileInputRef}
-          onRotateCameraStep={() => {
-            mobileInputRef.current.cameraYawDelta += Math.PI / 4;
-          }}
-        />
+        <MobileControls inputRef={mobileInputRef} />
       )}
 
       {/* Compact BNCC Power Question Modal */}
