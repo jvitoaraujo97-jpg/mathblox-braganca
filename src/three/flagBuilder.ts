@@ -219,25 +219,10 @@ export function buildFlagpoleMonument(curbWhiteMat: THREE.Material): FlagpoleMon
   let disposed = false;
   const ownedTextures: THREE.Texture[] = [];
 
-  const marbleLightMat = new THREE.MeshStandardMaterial({
-    color: 0xf1f5f9,
-    roughness: 0.35,
-    metalness: 0.08,
-  });
-  const marbleMidMat = new THREE.MeshStandardMaterial({
-    color: 0xe2e8f0,
-    roughness: 0.42,
-    metalness: 0.1,
-  });
   const accentBlueMat = new THREE.MeshStandardMaterial({
     color: 0x1d4ed8,
     roughness: 0.35,
     metalness: 0.25,
-  });
-  const railSteelMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd5e1,
-    roughness: 0.28,
-    metalness: 0.78,
   });
   const poleMetalMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
@@ -266,61 +251,28 @@ export function buildFlagpoleMonument(curbWhiteMat: THREE.Material): FlagpoleMon
   });
 
   // =========================================================================
-  // 1. PEDESTAL MONUMENTAL ESCALONADO DE 3 DEGRAUS (11.0m × 6.5m)
+  // 1. PEDESTAL REDONDO ESCALONADO EM VERDE-CLARO (como na vista aérea da Praça das Bandeiras)
+  //    Raios e alturas aproximados.
   // =========================================================================
-  const step1 = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.38, 6.5), marbleMidMat);
+  const pedestalGreenMat = new THREE.MeshStandardMaterial({ color: 0x93c98c, roughness: 0.6 });
+  const pedestalGreenLightMat = new THREE.MeshStandardMaterial({ color: 0xaedaa3, roughness: 0.55 });
+  const step1 = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.7, 0.38, 48), pedestalGreenMat);
   step1.position.y = 0.19;
   step1.receiveShadow = true;
-
-  const step1Trim = new THREE.Mesh(new THREE.BoxGeometry(11.12, 0.06, 6.62), accentBlueMat);
+  const step1Trim = new THREE.Mesh(new THREE.CylinderGeometry(5.62, 5.62, 0.06, 48), curbWhiteMat);
   step1Trim.position.y = 0.39;
-
-  const step2 = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.38, 5.1), marbleLightMat);
+  const step2 = new THREE.Mesh(new THREE.CylinderGeometry(4.6, 4.6, 0.38, 48), pedestalGreenLightMat);
   step2.position.y = 0.59;
   step2.receiveShadow = true;
-
-  const step2Trim = new THREE.Mesh(new THREE.BoxGeometry(9.32, 0.06, 5.22), curbWhiteMat);
+  const step2Trim = new THREE.Mesh(new THREE.CylinderGeometry(4.62, 4.62, 0.06, 48), curbWhiteMat);
   step2Trim.position.y = 0.79;
-
-  const step3 = new THREE.Mesh(new THREE.BoxGeometry(7.6, 0.42, 3.8), marbleLightMat);
+  const step3 = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 0.42, 48), pedestalGreenMat);
   step3.position.y = 1.01;
   step3.receiveShadow = true;
 
   const PEDESTAL_TOP_Y = 1.22;
 
   group.add(step1, step1Trim, step2, step2Trim, step3);
-
-  // Guarda-corpo baixo decorativo ao redor do 1º degrau (com abertura frontal central para subir)
-  const addRailSegment = (x: number, z: number, len: number, rotY = 0) => {
-    const segGroup = new THREE.Group();
-    segGroup.position.set(x, 0.42, z);
-    segGroup.rotation.y = rotY;
-    const topBar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, len, 10), railSteelMat);
-    topBar.rotation.z = Math.PI / 2;
-    topBar.position.y = 0.76;
-    const midBar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, len, 8), railSteelMat);
-    midBar.rotation.z = Math.PI / 2;
-    midBar.position.y = 0.42;
-    segGroup.add(topBar, midBar);
-
-    const postCount = Math.max(2, Math.round(len / 2.2) + 1);
-    for (let i = 0; i < postCount; i++) {
-      const px = -len / 2 + (len / (postCount - 1)) * i;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.8, 8), railSteelMat);
-      post.position.set(px, 0.4, 0);
-      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.065, 8, 8), finialGoldMat);
-      cap.position.set(px, 0.82, 0);
-      segGroup.add(post, cap);
-    }
-    group.add(segGroup);
-  };
-
-  // Traseira (Norte) e laterais (Oeste/Leste) + frente dividida com escada central aberta
-  addRailSegment(0, -3.12, 10.6, 0);
-  addRailSegment(-5.36, 0, 6.1, Math.PI / 2);
-  addRailSegment(5.36, 0, 6.1, Math.PI / 2);
-  addRailSegment(-3.45, 3.12, 3.7, 0);
-  addRailSegment(3.45, 3.12, 3.7, 0);
 
   // =========================================================================
   // 2. MASTROS METÁLICOS GIGANTES (15.5m CENTRAL / 13.5m LATERAIS) + UPLIGHTS
