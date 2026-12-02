@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { GraphicsQuality, ParticlePool } from './graphicsEngine';
 import { KnockablePropSystem } from './knockableProps';
+import { buildColonialHouse, buildFarBank, getPortugueseStoneTexture } from './braganceLandscape';
+import { buildReformedOrla, buildWhiteChurch, ORLA_WATER_Y } from './bragancaOrla';
+import { createFlora, FloraPlacement } from './regionalFlora';
 import { createTiledPbrTextures } from './textureFactory';
 import { VehicleModelStyle } from './vehicleBuilder';
 
@@ -422,127 +425,85 @@ export function buildPlazaExpansion(
   // =========================================================================
   // 3. ORLA DO RIO CAETÉ: ÁGUA ESTUARINA, CALÇADÃO, TRAPICHE, QUIOSQUES & BARCOS
   // =========================================================================
-  const riverPbr = createTiledPbrTextures('mangroveWater', 22, 8, maxAnisotropy);
+  // Água barrenta do Caeté, mais baixa que a orla (o passeio de baixo fica acima dela)
+  const riverPbr = createTiledPbrTextures('mangroveWater', 26, 7, maxAnisotropy);
   const riverMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: riverPbr.map,
       bumpMap: riverPbr.bumpMap,
       bumpScale: riverPbr.bumpScale,
-      roughness: 0.28,
-      metalness: 0.25,
-      color: 0x3b7a68,
+      roughness: 0.32,
+      metalness: 0.08,
+      color: 0xb0875a,
     })
   );
-  const riverMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(260, 72)), riverMat);
+  const riverMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(320, 75)), riverMat);
   riverMesh.rotation.x = -Math.PI / 2;
-  riverMesh.position.set(34, -0.32, -158);
+  riverMesh.position.set(34, ORLA_WATER_Y, -163.5);
   group.add(riverMesh);
 
   // Calçadão largo à beira-rio (z = -121)
-  const orlaWalkway = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(170, 0.45, 7.5)), boardwalkMat);
+  // Piso de pedra portuguesa (orla reconstruída em 2023)
+  const pedraTex = getPortugueseStoneTexture().clone();
+  pedraTex.needsUpdate = true;
+  pedraTex.repeat.set(170 / 9, 7.5 / 9);
+  pedraTex.userData.isSharedCachedTexture = false;
+  ownedTextures.push(pedraTex);
+  const pedraMat = trackMat(new THREE.MeshStandardMaterial({ map: pedraTex, roughness: 0.7 }));
+  const orlaWalkway = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(170, 0.45, 7.5)), [
+    boardwalkMat,
+    boardwalkMat,
+    pedraMat,
+    boardwalkMat,
+    boardwalkMat,
+    boardwalkMat,
+  ]);
   orlaWalkway.position.set(30, 0.05, -122.5);
   orlaWalkway.receiveShadow = true;
   group.add(orlaWalkway);
 
-  // Mureta baixa da orla com abertura para o trapiche (x ∈ [-5.5, 5.5])
-  for (const seg of [
-    { x: -30, w: 49 },
-    { x: 58, w: 105 },
-  ]) {
-    const rail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(seg.w, 0.75, 0.45)), whiteMat);
-    rail.position.set(seg.x, 0.55, -126.1);
-    group.add(rail);
-    addCollider(seg.x, 0.6, -126.1, seg.w, 1.2, 0.6, true);
-  }
+  // Orla reformada (2023): guarda-corpo, talude, passeio de baixo, quiosques, palco, letreiro e barcos
+  const orla = buildReformedOrla(group, {
+    addCollider,
+    cameraOccluders,
+    lowQuality: graphicsQuality === 'low',
+    kiosks: [
+      { x: -30, z: -121.5, accent: 0x1d5fb8 },
+      { x: 52, z: -121.5, accent: 0x7b3fa0 },
+      { x: 76, z: -121.5, accent: 0xe07a1f },
+    ],
+  });
 
-  // Trapiche de Madeira avançando sobre o Rio Caeté (x ∈ [-4.5, 4.5], z ∈ [-126, -142])
-  const pierDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.0, 0.35, 16.5)), woodMat);
-  pierDeck.position.set(0, 0.18, -134);
+  // Trapiche de madeira sobre palafitas (x ∈ [-4.5, 4.5], z ∈ [-126, -150])
+  const pierDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(9.0, 0.35, 24)), woodMat);
+  pierDeck.position.set(0, 0.18, -138);
   pierDeck.receiveShadow = true;
   group.add(pierDeck);
+  const pilingGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 2.6, 8));
   for (const px of [-4.1, 4.1]) {
-    for (let pz = -127; pz >= -141; pz -= 4.5) {
-      const piling = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 1.8, 8)), woodMat);
-      piling.position.set(px, 0.35, pz);
+    for (let pz = -128; pz >= -149; pz -= 4.2) {
+      const piling = new THREE.Mesh(pilingGeo, woodMat);
+      piling.position.set(px, -1.1, pz);
       group.add(piling);
     }
   }
+  for (const px of [-4.4, 4.4]) {
+    const handrail = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, 24)), woodMat);
+    handrail.position.set(px, 1.25, -138);
+    group.add(handrail);
+  }
   // Barreira no final do trapiche para não cair na água
-  addCollider(0, 0.9, -142.3, 9.4, 1.8, 0.5, true);
-  addCollider(-4.7, 0.9, -134, 0.5, 1.8, 16.5, true);
-  addCollider(4.7, 0.9, -134, 0.5, 1.8, 16.5, true);
+  addCollider(0, 0.9, -150.3, 9.4, 1.8, 0.5, true);
+  addCollider(-4.7, 0.9, -138, 0.5, 1.8, 24, true);
+  addCollider(4.7, 0.9, -138, 0.5, 1.8, 24, true);
 
-  // Placa da Orla do Rio Caeté
-  const orlaSignTex = createLandmarkSignTexture(
-    'ORLA DO RIO CAETÉ',
-    'Trapiche & Passeio Bragantino',
-    '#14b8a6'
-  );
-  ownedTextures.push(orlaSignTex);
-  const orlaArch = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(7.2, 2.2, 0.28)),
-    trackMat(new THREE.MeshStandardMaterial({ map: orlaSignTex, roughness: 0.25 }))
-  );
-  orlaArch.position.set(0, 4.8, -125.6);
-  group.add(orlaArch);
-  for (const sx of [-3.4, 3.4]) {
-    const col = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.22, 4.8, 10)), poleMat);
-    col.position.set(sx, 2.4, -125.6);
-    group.add(col);
-  }
-
-  // Barcos / Voadeiras atracados junto ao trapiche e à margem
-  const boatHullColors = [0x0284c7, 0xdc2626, 0x16a34a, 0xf59e0b];
-  const boats: { group: THREE.Group; baseY: number; phase: number }[] = [];
-  const boatPositions = [
-    { x: -12, z: -134, rotY: 0.12 },
-    { x: 11, z: -135, rotY: -0.18 },
-    { x: 26, z: -132, rotY: 0.25 },
-    { x: -28, z: -133, rotY: -0.1 },
-  ];
-  boatPositions.forEach((bp, idx) => {
-    const bGroup = new THREE.Group();
-    bGroup.position.set(bp.x, -0.15, bp.z);
-    bGroup.rotation.y = bp.rotY;
-    const hull = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(5.2, 0.65, 1.75)),
-      trackMat(new THREE.MeshStandardMaterial({ color: boatHullColors[idx % boatHullColors.length], roughness: 0.45 }))
-    );
-    const deck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(4.4, 0.16, 1.35)), whiteMat);
-    deck.position.y = 0.34;
-    const canopy = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.12, 1.45)), whiteMat);
-    canopy.position.set(-0.2, 1.35, 0);
-    bGroup.add(hull, deck, canopy);
-    group.add(bGroup);
-    boats.push({ group: bGroup, baseY: -0.12, phase: idx * 1.4 });
-  });
-
-  // Quiosques da Orla (incluindo o Quiosque do Açaí)
-  const kioskCoords = [
-    { x: -24, z: -121.5, color: 0x0284c7 },
-    { x: 52, z: -121.5, color: 0x7c3aed },
-    { x: 76, z: -121.5, color: 0xea580c },
-  ];
-  for (const kc of kioskCoords) {
-    const kGroup = new THREE.Group();
-    kGroup.position.set(kc.x, 0.25, kc.z);
-    const counter = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(2.1, 2.2, 1.15, 8)),
-      whiteMat
-    );
-    counter.position.y = 0.58;
-    const roof = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(3.1, 1.5, 8)),
-      trackMat(new THREE.MeshStandardMaterial({ color: kc.color, roughness: 0.5 }))
-    );
-    roof.position.y = 3.2;
-    const post = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 2.5, 8)), woodMat);
-    post.position.y = 1.6;
-    kGroup.add(counter, post, roof);
-    group.add(kGroup);
-    cameraOccluders.push(counter, roof);
-    addCollider(kc.x, 1.4, kc.z, 4.2, 2.8, 4.2, true);
-  }
+  // Igreja de São Benedito, branca com torre azul, de frente para a orla
+  const church = buildWhiteChurch();
+  church.group.position.set(-42, 0, -95);
+  church.group.rotation.y = Math.PI;
+  group.add(church.group);
+  cameraOccluders.push(...church.occluders);
+  addCollider(-42, 6, -95, 10.4, 12, 16.4, true);
 
   // Área demarcada: Estacionamento da Orla (x = 38.5, z = -108)
   const parkingPad = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(16, 0.06, 7.5)), boardwalkMat);
@@ -590,57 +551,46 @@ export function buildPlazaExpansion(
   // =========================================================================
   // 5. CASAS & PRÉDIOS HISTÓRICOS COLORIDOS ESTILO BRAGANÇA + RAMPAS DE SALTO
   // =========================================================================
-  const houseColors = [0xfef08a, 0x93c5fd, 0xfda4af, 0x86efac, 0xfdba74, 0xc4b5fd, 0xfde68a];
-  const roofMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.72 }));
-  const windowMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.3 }));
+  // Cores de casario colonial paraense (tons pastel e ocres; aproximação)
+  const houseColors = [0xf2d27a, 0x8fb8d8, 0xe9a8a0, 0xa9cf9a, 0xf0b77a, 0xd9c8e8, 0xf4e3b5];
+  const azulejoInks = ['#1f4fa3', '#2e6b4a', '#7a2f2f'];
+  const colonialDisposers: (() => void)[] = [];
 
+  // rotY: fachada (+Z local) voltada para a avenida mais próxima
   const historicalBuildings = [
-    { x: -16, z: -55, w: 9, h: 6.2, d: 8 },
-    { x: 16, z: -55, w: 9, h: 7.4, d: 8 },
-    { x: -24, z: -94, w: 10, h: 6.0, d: 8 },
-    { x: 22, z: -94, w: 10, h: 6.8, d: 8 },
-    { x: 56, z: -15, w: 9.5, h: 6.5, d: 8 },
-    { x: 76, z: -15, w: 9.5, h: 7.2, d: 8 },
+    { x: -16, z: -55, w: 9, h: 6.2, d: 8, rotY: Math.PI / 2 },
+    { x: 16, z: -55, w: 9, h: 7.4, d: 8, rotY: -Math.PI / 2 },
+    { x: -24, z: -94, w: 10, h: 6.0, d: 8, rotY: Math.PI / 2 },
+    { x: 22, z: -94, w: 10, h: 6.8, d: 8, rotY: -Math.PI / 2 },
+    { x: 56, z: -15, w: 9.5, h: 6.5, d: 8, rotY: 0 },
+    { x: 76, z: -15, w: 9.5, h: 7.2, d: 8, rotY: 0 },
     // Prédios recuados para z = 42 para deixar o terreno [50..86] × [10..34] 100% livre para a Pista de Manobras & Mini-Halfpipe
-    { x: 56, z: 42, w: 10, h: 6.0, d: 8 },
-    { x: 76, z: 42, w: 10, h: 7.8, d: 8 },
-    { x: 114, z: -12, w: 10, h: 7.0, d: 9 },
-    { x: 114, z: -84, w: 10, h: 6.5, d: 9 },
-    { x: 52, z: -64, w: 9, h: 6.2, d: 8 },
-    { x: 72, z: -94, w: 9.5, h: 6.6, d: 8 },
+    { x: 56, z: 42, w: 10, h: 6.0, d: 8, rotY: Math.PI },
+    { x: 76, z: 42, w: 10, h: 7.8, d: 8, rotY: Math.PI },
+    { x: 114, z: -12, w: 10, h: 7.0, d: 9, rotY: -Math.PI / 2 },
+    { x: 114, z: -84, w: 10, h: 6.5, d: 9, rotY: -Math.PI / 2 },
+    { x: 52, z: -64, w: 9, h: 6.2, d: 8, rotY: Math.PI },
+    { x: 72, z: -94, w: 9.5, h: 6.6, d: 8, rotY: 0 },
   ];
 
   historicalBuildings.forEach((b, idx) => {
-    const bGroup = new THREE.Group();
-    bGroup.position.set(b.x, 0, b.z);
-    const body = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(b.w, b.h, b.d)),
-      trackMat(
-        new THREE.MeshStandardMaterial({
-          color: houseColors[idx % houseColors.length],
-          roughness: 0.65,
-          side: THREE.DoubleSide,
-        })
-      )
-    );
-    body.position.y = b.h / 2;
-    const roof = new THREE.Mesh(
-      trackGeo(new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.72, 2.2, 4)),
-      roofMat
-    );
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = b.h + 1.1;
-    // Janelas coloniais brancas + vidros escuros nas 2 fachadas principais
-    for (const wx of [-b.w * 0.24, 0, b.w * 0.24]) {
-      const winF = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.7, 0.16)), windowMat);
-      winF.position.set(wx, b.h * 0.56, b.d / 2 + 0.05);
-      const winB = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 1.7, 0.16)), windowMat);
-      winB.position.set(wx, b.h * 0.56, -b.d / 2 - 0.05);
-      bGroup.add(winF, winB);
-    }
-    bGroup.add(body, roof);
-    group.add(bGroup);
-    cameraOccluders.push(body, roof);
+    // Em rotações de 90°, troca largura/profundidade para manter a mesma área ocupada
+    const sideways = Math.abs(Math.sin(b.rotY)) > 0.5;
+    const house = buildColonialHouse({
+      width: sideways ? b.d : b.w,
+      height: b.h,
+      depth: sideways ? b.w : b.d,
+      color: houseColors[idx % houseColors.length],
+      azulejo: idx % 3 === 1,
+      azulejoInk: azulejoInks[idx % azulejoInks.length],
+      sobrado: b.h >= 6.8,
+      seed: idx,
+    });
+    house.group.position.set(b.x, 0, b.z);
+    house.group.rotation.y = b.rotY;
+    group.add(house.group);
+    colonialDisposers.push(house.dispose);
+    cameraOccluders.push(...house.occluders);
     addCollider(b.x, b.h / 2, b.z, b.w + 0.4, b.h, b.d + 0.4, true);
   });
 
@@ -703,10 +653,6 @@ export function buildPlazaExpansion(
   // 6. PALMEIRAS & POSTES URBANOS VIA INSTANCEDMESH (MAX 4 DRAW CALLS)
   // =========================================================================
   const palmPositions: { x: number; z: number; scale: number }[] = [];
-  for (let x = -44; x <= 104; x += 14) {
-    if (Math.abs(x) < 7) continue;
-    palmPositions.push({ x, z: -120.5, scale: 0.9 + ((Math.abs(x) % 5) * 0.08) });
-  }
   for (let z = -48; z >= -100; z -= 14) {
     if (Math.abs(z + 78) < 12) continue;
     palmPositions.push({ x: -10.5, z, scale: 0.95 });
@@ -721,28 +667,49 @@ export function buildPlazaExpansion(
     palmPositions.push({ x: 105.5, z, scale: 1.02 });
   }
 
-  const palmTrunkGeo = trackGeo(new THREE.CylinderGeometry(0.18, 0.34, 6.2, 7));
-  const palmTrunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.85 }));
-  const palmCrownGeo = trackGeo(new THREE.DodecahedronGeometry(2.1, 0));
-  const palmCrownMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.65 }));
+  // Avenidas: mangueiras, árvore típica das ruas do Pará. Parques: açaizeiros e cajueiros.
+  // (Os coqueiros em canteiros da orla ficam em bragancaOrla.ts.)
+  const mangoTrees: FloraPlacement[] = palmPositions.map((p) => ({ x: p.x, z: p.z, scale: 0.72 * p.scale }));
+  const parkAcai: FloraPlacement[] = [
+    { x: 30, z: -60, scale: 0.9 },
+    { x: 40, z: -92, scale: 1.0 },
+    { x: 62, z: -46, scale: 0.85 },
+    { x: 84, z: -104, scale: 0.95 },
+    { x: -34, z: -104, scale: 1.05 },
+    { x: -30, z: -70, scale: 0.9 },
+    { x: 118, z: -40, scale: 1.0 },
+    { x: 124, z: -60, scale: 0.9 },
+  ];
+  const parkCaju: FloraPlacement[] = [
+    { x: 34, z: -46, scale: 0.9 },
+    { x: -28, z: -48, scale: 0.85 },
+    { x: 88, z: 24, scale: 1.0 },
+    { x: 46, z: 26, scale: 0.9 },
+  ];
+  const lowFlora = graphicsQuality === 'low';
+  const cityFlora = createFlora(
+    {
+      mangueira: mangoTrees,
+      acai: lowFlora ? parkAcai.slice(0, 4) : parkAcai,
+      cajueiro: parkCaju,
+    },
+    { castShadow: !lowFlora, sway: 1 }
+  );
+  group.add(cityFlora.group);
 
-  const trunkInst = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmPositions.length);
-  const crownInst = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmPositions.length);
-  palmPositions.forEach((p, idx) => {
-    dummy.position.set(p.x, 3.1 * p.scale, p.z);
-    dummy.rotation.set(0, idx * 0.7, 0);
-    dummy.scale.set(p.scale, p.scale, p.scale);
-    dummy.updateMatrix();
-    trunkInst.setMatrixAt(idx, dummy.matrix);
-
-    dummy.position.set(p.x, 6.4 * p.scale, p.z);
-    dummy.scale.set(p.scale * 1.15, p.scale * 0.58, p.scale * 1.15);
-    dummy.updateMatrix();
-    crownInst.setMatrixAt(idx, dummy.matrix);
+  // Margem oposta do Rio Caeté: baixa e plana, com paredão de mangue alto e mata fechada atrás
+  const farBank = buildFarBank(group, {
+    shoreZ: -200,
+    minX: -120,
+    maxX: 190,
+    depth: 70,
+    relief: 2.5,
+    mangroveWidth: 22,
+    mangroveScale: [1.25, 1.9],
+    density: lowFlora ? 0.45 : graphicsQuality === 'medium' ? 0.75 : 1,
+    seed: 23,
   });
-  trunkInst.instanceMatrix.needsUpdate = true;
-  crownInst.instanceMatrix.needsUpdate = true;
-  group.add(trunkInst, crownInst);
+  farBank.group.position.y = ORLA_WATER_Y + 0.35;
 
   // Postes ao longo das avenidas via 2 InstancedMesh
   const lampPts = [
@@ -913,14 +880,12 @@ export function buildPlazaExpansion(
 
       // Animação suave da água do Rio Caeté, escultura da rotatória e barcos atracados
       riverPbr.map.offset.x = (elapsed * 0.03) % 1;
+      cityFlora.update(elapsed);
+      farBank.update(elapsed);
       monumentSculpture.rotation.y = elapsed * 0.7;
       monumentSculpture.position.y = 2.7 + Math.sin(elapsed * 2.1) * 0.22;
 
-      for (let i = 0; i < boats.length; i++) {
-        const b = boats[i];
-        b.group.position.y = b.baseY + Math.sin(elapsed * 2.0 + b.phase) * 0.08;
-        b.group.rotation.z = Math.sin(elapsed * 1.6 + b.phase) * 0.04;
-      }
+      orla.update(elapsed);
 
       // Atualiza 20 moedas douradas giratórias + detecção de coleta (+3 BloxCoins, 90s respawn)
       const pickupRadius = isDriving ? 2.75 : 2.0;
@@ -999,6 +964,11 @@ export function buildPlazaExpansion(
     },
     dispose: () => {
       scene.remove(group);
+      cityFlora.dispose();
+      farBank.dispose();
+      orla.dispose();
+      church.dispose();
+      colonialDisposers.forEach((d) => d());
       sparkPool.mesh.geometry.dispose();
       (sparkPool.mesh.material as THREE.Material).dispose();
       for (const g of ownedGeometries) g.dispose();

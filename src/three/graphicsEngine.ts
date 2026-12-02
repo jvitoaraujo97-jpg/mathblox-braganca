@@ -27,7 +27,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsQualityPreset> = 
     id: 'medium',
     label: 'Média',
     subtitle: 'Equilibrado · Recomendado',
-    maxDpr: 1.5,
+    maxDpr: 2,
     shadows: true,
     shadowMapSize: 1024,
     particleRatio: 0.75,
@@ -105,7 +105,7 @@ export function isMobileGpuTarget(): boolean {
 
 /**
  * Creates a standardized PBR WebGLRenderer configured with ACESFilmicToneMapping,
- * SRGBColorSpace, mobile pixelRatio capping (<= 1.5x on Retina phones), and light mobile shadows.
+ * SRGBColorSpace, adaptive pixelRatio (up to 2x, lowered automatically when FPS drops), and light mobile shadows.
  */
 export function createPbrRenderer(
   container: HTMLElement,
@@ -125,10 +125,16 @@ export function createPbrRenderer(
     powerPreference: 'high-performance',
   });
   renderer.setSize(width, height);
-  const maxDprForDevice = isMobile ? Math.min(preset.maxDpr, 1.5) : Math.min(preset.maxDpr, 2);
-  renderer.setPixelRatio(
-    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDprForDevice)
-  );
+  // Telas de celular têm DPR 2–3: começamos nítidos e deixamos o controle
+  // adaptativo abaixar a resolução só se o aparelho não aguentar ~50 FPS.
+  const deviceDpr = window.devicePixelRatio || 1;
+  const maxDpr = isSoftwareGl ? 1 : Math.min(deviceDpr, preset.maxDpr, 2);
+  // No celular começamos em 1,5x (seguro) e subimos até 2x se o aparelho aguentar.
+  const startDpr = isMobile ? Math.min(maxDpr, 1.5) : maxDpr;
+  renderer.setPixelRatio(startDpr);
+  if (!isSoftwareGl) {
+    attachAdaptiveResolution(renderer, startDpr, maxDpr, Math.min(startDpr, preset.id === 'low' ? 0.75 : 1));
+  }
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
@@ -137,8 +143,91 @@ export function createPbrRenderer(
 
   container.appendChild(renderer.domElement);
 
-  const maxAnisotropy = Math.min(isMobile ? 2 : 4, renderer.capabilities.getMaxAnisotropy());
+  const maxAnisotropy = Math.min(isMobile ? 4 : 8, renderer.capabilities.getMaxAnisotropy());
   return { renderer, preset, maxAnisotropy };
+}
+
+/**
+ * Resolução dinâmica: mede o tempo médio de quadro dentro de renderer.render()
+ * e ajusta o pixelRatio entre `minDpr` e `maxDpr`. Assim celulares fortes
+ * renderizam em alta resolução e celulares fracos mantêm o jogo fluido.
+ * Funciona para todos os modos porque todos criam o renderer por aqui.
+ */
+function attachAdaptiveResolution(
+  renderer: THREE.WebGLRenderer,
+  startDpr: number,
+  maxDpr: number,
+  minDpr: number
+): void {
+  if (maxDpr <= minDpr) return;
+  const originalRender = renderer.render.bind(renderer);
+  const STEP = 0.25;
+  const WINDOW = 90;
+  let lastTs = 0;
+  let frames = 0;
+  let accum = 0;
+  let windowMinDt = Infinity;
+  // Intervalo natural da tela (16,7 ms a 60 Hz, 33 ms no modo economia de bateria).
+  // Comparamos o tempo de quadro com ELE, e não com um valor fixo, para não
+  // confundir uma tela limitada a 30 Hz com um aparelho sobrecarregado.
+  let refreshDt = Infinity;
+  let current = startDpr;
+  let ceiling = maxDpr;
+  let goodWindows = 0;
+  let cooldownFrames = 30;
+
+  renderer.render = (scene: THREE.Object3D, camera: THREE.Camera) => {
+    const now = performance.now();
+    if (lastTs > 0) {
+      const dt = now - lastTs;
+      // Ignora pausas longas (aba em segundo plano, modal aberto, carregamentos)
+      if (dt > 4 && dt < 250) {
+        if (cooldownFrames > 0) {
+          cooldownFrames--;
+        } else {
+          accum += dt;
+          frames++;
+          if (dt < windowMinDt) windowMinDt = dt;
+        }
+      }
+    }
+    lastTs = now;
+
+    if (frames >= WINDOW) {
+      const avg = accum / frames;
+      // Telas de 90/120 Hz: nunca exigimos mais que 60 FPS.
+      refreshDt = Math.min(refreshDt, Math.max(16.6, windowMinDt));
+      frames = 0;
+      accum = 0;
+      windowMinDt = Infinity;
+
+      let next = current;
+      if (avg > refreshDt * 1.3 && current > minDpr) {
+        // Pesado: reduz e lembra o nível que travou para não ficar oscilando
+        ceiling = current - STEP;
+        next = Math.max(minDpr, current - STEP);
+        goodWindows = 0;
+      } else if (avg < refreshDt * 1.06) {
+        goodWindows++;
+        // Depois de ~8 s estável, libera tentar um nível acima de novo
+        if (goodWindows >= 5 && ceiling < maxDpr) {
+          ceiling = Math.min(maxDpr, ceiling + STEP);
+          goodWindows = 0;
+        }
+        if (current < ceiling) next = Math.min(ceiling, current + STEP);
+      } else {
+        goodWindows = 0;
+      }
+
+      if (next !== current) {
+        current = next;
+        renderer.setPixelRatio(current);
+        cooldownFrames = 30;
+      }
+    }
+
+    originalRender(scene, camera);
+  };
 }
 
 // Singleton Sky Dome texture (tropical daylight gradient: #0284C7 -> #38BDF8 -> #E0F2FE)

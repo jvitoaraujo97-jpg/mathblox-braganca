@@ -20,8 +20,8 @@ export function MobileControls({
   hideJumpButton = false,
 }: MobileControlsProps) {
   const baseRef = useRef<HTMLDivElement>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
   const activePointerId = useRef<number | null>(null);
-  const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [jumpActive, setJumpActive] = useState(false);
   const [isPortrait, setIsPortrait] = useState(() =>
     typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
@@ -39,7 +39,12 @@ export function MobileControls({
     };
   }, []);
 
-  const maxRadius = isPortrait ? 36 : 40;
+  const maxRadius = isPortrait ? 42 : 46;
+
+  // Move o botão do joystick direto no DOM: sem re-render do React a cada toque (mais fluido no celular)
+  const setKnob = (x: number, y: number) => {
+    if (knobRef.current) knobRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  };
   const deadzone = 0.1;
 
   const updateStick = (clientX: number, clientY: number) => {
@@ -58,7 +63,7 @@ export function MobileControls({
       dy = (dy / dist) * maxRadius;
     }
 
-    setKnobOffset({ x: dx, y: dy });
+    setKnob(dx, dy);
 
     const normX = dx / maxRadius;
     const normY = -dy / maxRadius; // up on screen = +1 forward
@@ -76,7 +81,7 @@ export function MobileControls({
 
   const resetStick = () => {
     activePointerId.current = null;
-    setKnobOffset({ x: 0, y: 0 });
+    setKnob(0, 0);
     inputRef.current.moveX = 0;
     inputRef.current.moveY = 0;
   };
@@ -107,22 +112,25 @@ export function MobileControls({
             resetStick();
           }
         }}
+        onLostPointerCapture={(e) => {
+          if (activePointerId.current === e.pointerId) {
+            resetStick();
+          }
+        }}
         style={{
           bottom: 'calc(108px + env(safe-area-inset-bottom))',
           left: '16px',
         }}
         className={`pointer-events-auto touch-none-select fixed z-50 flex items-center justify-center rounded-full border-2 border-white/25 bg-slate-950/50 shadow-lg ${
-          isPortrait ? 'h-[104px] w-[104px]' : 'h-[114px] w-[114px]'
+          isPortrait ? 'h-[124px] w-[124px]' : 'h-[132px] w-[132px]'
         }`}
         aria-label="Joystick virtual de movimento"
       >
         <div className="pointer-events-none absolute inset-4 rounded-full border border-white/10" />
         <div
-          style={{
-            transform: `translate3d(${knobOffset.x}px, ${knobOffset.y}px, 0)`,
-          }}
-          className={`pointer-events-none rounded-full border-2 border-white/70 bg-white/85 shadow-md transition-transform duration-75 ${
-            isPortrait ? 'h-11 w-11' : 'h-12 w-12'
+          ref={knobRef}
+          className={`pointer-events-none rounded-full border-2 border-white/80 bg-white/90 shadow-md will-change-transform ${
+            isPortrait ? 'h-12 w-12' : 'h-[52px] w-[52px]'
           }`}
         />
       </div>
@@ -146,19 +154,22 @@ export function MobileControls({
             inputRef.current.jumpPressed = false;
             setJumpActive(false);
           }}
+          onLostPointerCapture={() => {
+            inputRef.current.jumpPressed = false;
+            setJumpActive(false);
+          }}
+          onContextMenu={(e) => e.preventDefault()}
           style={{
             bottom: 'calc(108px + env(safe-area-inset-bottom))',
             right: '16px',
           }}
-          className={`pointer-events-auto touch-none-select fixed z-[60] flex flex-col items-center justify-center rounded-full border-4 border-emerald-200/90 text-white shadow-2xl transition-transform ${
-            isPortrait ? 'h-[68px] w-[68px]' : 'h-[72px] w-[72px]'
-          } ${jumpActive ? 'scale-90 bg-emerald-600' : 'bg-emerald-500 hover:bg-emerald-400'}`}
+          className={`pointer-events-auto touch-none-select fixed z-[60] flex flex-col items-center justify-center rounded-full text-emerald-950 transition-transform duration-75 ${
+            isPortrait ? 'h-[80px] w-[80px]' : 'h-[84px] w-[84px]'
+          } ${jumpActive ? 'translate-y-[3px] bg-emerald-400 shadow-[0_2px_0_#149152]' : 'bg-emerald-400 shadow-[0_6px_0_#149152]'}`}
           aria-label="Pular"
         >
-          <ArrowUp className="h-6 w-6 stroke-[3]" />
-          <span className="font-display text-[11px] font-black tracking-wide leading-none mt-0.5">
-            PULAR
-          </span>
+          <ArrowUp className="h-7 w-7 stroke-[3]" />
+          <span className="font-display text-sm font-extrabold leading-none">Pular</span>
         </button>
       )}
     </>

@@ -433,28 +433,24 @@ export default function App() {
 
   // Discreet Top Cloud Save Status Badge (never blocks gameplay or clicks)
   const renderSaveIndicator = () => {
-    if (cloudDiagnostics.syncState === 'offline_retry' || cloudDiagnostics.pendingCount > 0) {
-      return (
-        <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-xl border border-amber-400/50 bg-amber-950/95 px-3 py-1 text-[11px] font-bold text-amber-200 shadow-lg whitespace-nowrap">
-          ⚠️ Sem internet — tentando salvar...
-        </div>
-      );
-    }
-    if (cloudDiagnostics.syncState === 'saved') {
-      return (
-        <div className="pointer-events-none fixed left-1/2 top-2 z-[80] -translate-x-1/2 rounded-xl border border-emerald-400/50 bg-emerald-950/95 px-3 py-1 text-[11px] font-bold text-emerald-200 shadow-lg whitespace-nowrap">
-          ☁️ Progresso salvo
-        </div>
-      );
-    }
-    return null;
+    const offline = cloudDiagnostics.syncState === 'offline_retry';
+    if (!offline && cloudDiagnostics.syncState !== 'saved') return null;
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className={`pointer-events-none fixed left-1/2 top-[calc(env(safe-area-inset-top)+8px)] z-[80] -translate-x-1/2 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-lg ${
+          offline ? 'bg-amber-300 text-amber-950' : 'bg-emerald-400 text-emerald-950'
+        }`}
+      >
+        {offline ? 'Sem internet. Vamos salvar quando voltar.' : 'Progresso salvo'}
+      </div>
+    );
   };
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-300">
-        <p className="font-display text-lg font-bold">Conectando à nuvem MathBlox...</p>
-      </div>
+      <ModeLoadingSplash label="Abrindo o MathBlox..." subtitle="Buscando os alunos da sua escola" />
     );
   }
 

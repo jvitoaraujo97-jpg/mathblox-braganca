@@ -86,6 +86,7 @@ import {
 import { KnockablePropSystem } from './knockableProps';
 import { buildPlazaPlayground } from './plazaPlayground';
 import { buildPlazaVendors } from './plazaVendors';
+import { createFlora, FloraPlacement } from './regionalFlora';
 import { createTiledPbrTextures } from './textureFactory';
 import {
   animateKartRig,
@@ -1157,7 +1158,7 @@ export function SocialPlaza3D({
     };
 
     // Reserva o centro (Monumento dos 3 Mastros), a Zona de Aura, o Totem e a Escadaria
-    registerProp(0, 0, 4.0);
+    registerProp(0, 0, 6.0);
     registerProp(18, -15, 4.2);
     registerProp(-18, -15, 3.4);
     registerProp(-24.5, 11.5, 4.2);
@@ -1181,7 +1182,7 @@ export function SocialPlaza3D({
     outerTerrain.receiveShadow = true;
     scene.add(outerTerrain);
 
-    const pavementPbr = createTiledPbrTextures('pavement', 18, 18, maxAniso);
+    const pavementPbr = createTiledPbrTextures('pavement', 8, 8, maxAniso); // placas grandes de concreto
     const floorMesh = new THREE.Mesh(
       new THREE.BoxGeometry(63, 1.0, 63),
       new THREE.MeshStandardMaterial({
@@ -1190,6 +1191,7 @@ export function SocialPlaza3D({
         bumpScale: pavementPbr.bumpScale,
         roughness: pavementPbr.roughness,
         metalness: 0.05,
+        color: 0xfff0dc, // concreto cinza-claro da Praça das Bandeiras
       })
     );
     floorMesh.position.set(0, -0.5, 0);
@@ -1198,7 +1200,7 @@ export function SocialPlaza3D({
 
     // Corredores Radiais e Diagonais em pedra cinza-ardósia (#334155) com filetes brancos de contraste
     const walkwayMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
+      color: 0x9a968e,
       roughness: 0.8,
       metalness: 0.08,
     });
@@ -1604,11 +1606,7 @@ export function SocialPlaza3D({
     // 2. CANTEIROS TRIANGULARES + ÁRVORES NO INTERIOR + BANCOS TANGENCIAIS EXTERNOS
     // =========================================================================
     const planterGrassMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.75 });
-    const orangeBenchMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 });
-    const foliageMat1 = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.55 });
-    const foliageMat2 = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.55 });
-    const treeCrowns: THREE.Group[] = [];
+    const orangeBenchMat = new THREE.MeshStandardMaterial({ color: 0x2f8f4e, roughness: 0.45 }); // bancos verdes da praça
     const occludableProps: {
       x: number;
       z: number;
@@ -1617,82 +1615,67 @@ export function SocialPlaza3D({
       currentOpacity: number;
     }[] = [];
 
-    // 4 canteiros arborizados reposicionados longe dos portais (>= 8m), do playground, da roleta e da Zona de Aura
-    const triangularBedPositions = [
+    // Canteiros de grama em losango (pipa), cada um com um poste, como na vista aérea da
+    // Praça das Bandeiras. Bancos verdes do lado de fora. Posições adaptadas aos portais.
+    const kiteBedPositions = [
       { x: -4.8, z: -17.5, rotY: Math.PI * 0.25, radius: 3.3, benchAngle: Math.PI * 0.8 },
       { x: 4.8, z: -17.5, rotY: -Math.PI * 0.25, radius: 3.3, benchAngle: Math.PI * 0.2 },
-      { x: 22.2, z: -13.5, rotY: -Math.PI * 0.5, radius: 3.2, benchAngle: Math.PI },
-      { x: -19.2, z: 18.2, rotY: Math.PI * 0.75, radius: 3.3, benchAngle: -Math.PI * 0.2 },
+      { x: 22.2, z: -13.5, rotY: -Math.PI * 0.1, radius: 3.2, benchAngle: Math.PI },
+      { x: -19.2, z: 18.2, rotY: Math.PI * 0.15, radius: 3.3, benchAngle: -Math.PI * 0.2 },
+      { x: -14.5, z: -6.5, rotY: Math.PI * 0.35, radius: 2.6, benchAngle: Math.PI * 0.5 },
+      { x: 14.5, z: 4.5, rotY: -Math.PI * 0.3, radius: 2.6, benchAngle: -Math.PI * 0.5 },
     ];
+    const bedLampPoleMat = new THREE.MeshStandardMaterial({ color: 0x2f5d43, roughness: 0.45, metalness: 0.3 });
+    const bedLampGlobeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xfef08a,
+      emissiveIntensity: 1.0,
+    });
 
-    triangularBedPositions.forEach((tb, idx) => {
-      if (!isClearOfPortals(tb.x, tb.z, 6.5)) return;
+    kiteBedPositions.forEach((tb) => {
+      if (!isClearOfPortals(tb.x, tb.z, 6.5) || !canPlaceProp(tb.x, tb.z, tb.radius)) return;
+      registerProp(tb.x, tb.z, tb.radius);
       const bedGroup = new THREE.Group();
       bedGroup.position.set(tb.x, 0, tb.z);
       bedGroup.rotation.y = tb.rotY;
+      bedGroup.scale.set(0.72, 1, 1.15); // losango alongado
 
-      // Meio-fio branco elevado triangular (#FFFFFF) contrastando com o piso escuro (#475569)
       const curbMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(tb.radius, tb.radius + 0.22, 0.38, 3),
+        new THREE.CylinderGeometry(tb.radius, tb.radius + 0.22, 0.38, 4),
         curbWhiteMat
       );
       curbMesh.position.y = 0.19;
       curbMesh.receiveShadow = true;
-
-      // Grama verde interna do canteiro triangular (#22C55E)
       const grassMesh = new THREE.Mesh(
-        new THREE.CylinderGeometry(tb.radius * 0.85, tb.radius * 0.85, 0.42, 3),
+        new THREE.CylinderGeometry(tb.radius * 0.88, tb.radius * 0.88, 0.42, 4),
         planterGrassMat
       );
       grassMesh.position.y = 0.21;
       bedGroup.add(curbMesh, grassMesh);
       scene.add(bedGroup);
-
       // Colisor baixo do canteiro (0.38 <= STEP_HEIGHT 0.50)
       addCollider(tb.x, 0.19, tb.z, tb.radius * 1.05, 0.38, tb.radius * 1.05, true);
 
-      // Lista de obstáculos altos (árvores e postes) que ficam translúcidos entre câmera e avatar
-      // (inicializada no escopo da cena abaixo via array dedicado)
-      registerProp(tb.x, tb.z, 2.8);
-      const tGroup = new THREE.Group();
-      tGroup.position.set(tb.x, 0.38, tb.z);
-      const treeTrunkMat = trunkMat.clone();
-      const treeFoliageMatA = (idx % 2 === 0 ? foliageMat1 : foliageMat2).clone();
-      const treeFoliageMatB = (idx % 2 === 0 ? foliageMat2 : foliageMat1).clone();
-      const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.78, 2.9, 0.78), treeTrunkMat);
-      trunk.position.y = 1.45;
-      tGroup.add(trunk);
+      // Poste no meio do canteiro
+      const lamp = new THREE.Group();
+      lamp.position.set(tb.x, 0.4, tb.z);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 4.2, 10), bedLampPoleMat);
+      pole.position.y = 2.1;
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 12), bedLampGlobeMat);
+      globe.position.y = 4.45;
+      lamp.add(pole, globe);
+      scene.add(lamp);
+      addCollider(tb.x, 2.3, tb.z, 0.4, 4.6, 0.4, true);
 
-      const crown = new THREE.Group();
-      crown.position.y = 2.9;
-      const c1 = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.1, 3.4), treeFoliageMatA);
-      c1.position.y = 0.8;
-      const c2 = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.7, 2.3), treeFoliageMatB);
-      c2.position.y = 2.2;
-      crown.add(c1, c2);
-      tGroup.add(crown);
-      treeCrowns.push(crown);
-      occludableProps.push({
-        x: tb.x,
-        z: tb.z,
-        radius: 2.6,
-        materials: [treeTrunkMat, treeFoliageMatA, treeFoliageMatB],
-        currentOpacity: 1,
-      });
-      scene.add(tGroup);
-      // Colisor sólido AABB do tronco da árvore
-      addCollider(tb.x, 2.0, tb.z, 1.1, 4.0, 1.1, true);
-
-      // 2.2. Banco de Praça (radius: 1.6) posicionado TANGENCIALMENTE do lado de fora do canteiro
+      // Banco verde tangencial do lado de fora do canteiro
       const benchDist = tb.radius + 1.45;
       const bx = tb.x + Math.cos(tb.benchAngle) * benchDist;
       const bz = tb.z + Math.sin(tb.benchAngle) * benchDist;
-      if (canPlaceProp(bx, bz, 1.6)) {
+      if (canPlaceProp(bx, bz, 1.6) && isClearOfPortals(bx, bz, 4.5)) {
         registerProp(bx, bz, 1.6);
         const benchGroup = new THREE.Group();
         benchGroup.position.set(bx, 0, bz);
         benchGroup.rotation.y = -tb.benchAngle + Math.PI / 2;
-
         const benchBase = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.34, 0.85), curbWhiteMat);
         benchBase.position.y = 0.17;
         const benchSeat = new THREE.Mesh(new THREE.BoxGeometry(2.95, 0.16, 0.92), orangeBenchMat);
@@ -1702,6 +1685,33 @@ export function SocialPlaza3D({
         addCollider(bx, 0.25, bz, 2.6, 0.5, 0.9, true);
       }
     });
+
+    // Árvores grandes de sombra no contorno da praça (mangueiras e oitizeiros na vida real;
+    // aqui mangueiras e cajueiros da flora regional).
+    const perimeterTreeSpots = [
+      { x: -28.5, z: 28.5, sp: 'mangueira' as const },
+      { x: 28.5, z: 28.5, sp: 'mangueira' as const },
+      { x: 28.5, z: 9.5, sp: 'cajueiro' as const },
+      { x: -10, z: 28.5, sp: 'cajueiro' as const },
+      { x: 10.5, z: 28.5, sp: 'mangueira' as const },
+      { x: 28.5, z: -28.5, sp: 'mangueira' as const },
+      { x: -28.5, z: -28.5, sp: 'mangueira' as const },
+    ];
+    const perimeterFloraPlacements: Partial<Record<'mangueira' | 'cajueiro', FloraPlacement[]>> = {
+      mangueira: [],
+      cajueiro: [],
+    };
+    for (const t of perimeterTreeSpots) {
+      if (!isClearOfPortals(t.x, t.z, 5.5) || !canPlaceProp(t.x, t.z, 1.4)) continue;
+      registerProp(t.x, t.z, 1.4);
+      perimeterFloraPlacements[t.sp]!.push({ x: t.x, z: t.z, scale: t.sp === 'mangueira' ? 0.62 : 0.85 });
+      addCollider(t.x, 2.0, t.z, 1.0, 4.0, 1.0, true);
+    }
+    const plazaFlora = createFlora(perimeterFloraPlacements, {
+      castShadow: graphicsQuality !== 'low',
+      sway: 0.7,
+    });
+    scene.add(plazaFlora.group);
 
     // =========================================================================
     // MONUMENTO CENTRAL MODULAR: TRÊS MASTROS + BANDEIRA REAL DE BRAGANÇA-PA
@@ -1715,10 +1725,16 @@ export function SocialPlaza3D({
       metalness: 0.35,
     });
 
-    // Degraus escalonados do Pedestal Monumental (11m × 6.5m) subíveis com Auto-Step + mastros centrais
-    addCollider(0, 0.19, 0, 11.0, 0.38, 6.5, true);
-    addCollider(0, 0.57, 0, 9.2, 0.38, 5.1, true);
-    addCollider(0, 0.97, 0, 7.6, 0.42, 3.8, true);
+    // Degraus redondos do pedestal (raios 5.6 / 4.6 / 3.6) subíveis com Auto-Step + mastros centrais.
+    // Cada degrau circular vira 3 caixas (cruz + quadrado) para acompanhar o contorno.
+    const addRoundStep = (r: number, y: number, h: number) => {
+      addCollider(0, y, 0, r * 2, h, r * 1.1, true);
+      addCollider(0, y, 0, r * 1.1, h, r * 2, true);
+      addCollider(0, y, 0, r * 1.6, h, r * 1.6, true);
+    };
+    addRoundStep(5.6, 0.19, 0.38);
+    addRoundStep(4.6, 0.57, 0.38);
+    addRoundStep(3.6, 0.97, 0.42);
     addCollider(0, 2.8, 0, 6.8, 3.2, 1.1, true);
 
     // =========================================================================
@@ -1755,7 +1771,7 @@ export function SocialPlaza3D({
     bragancaSignGroup.add(signBoard);
     scene.add(bragancaSignGroup);
 
-    // Postes Azuis (#1D4ED8) afastados do corredor central de visão (spawn x=0, z=9 -> portais z=-26.5)
+    // Postes verdes afastados do corredor central de visão (spawn x=0, z=9 -> portais z=-26.5)
     const globeGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xfef08a,
@@ -1776,7 +1792,7 @@ export function SocialPlaza3D({
       registerProp(lc.x, lc.z, 0.7);
       const lamp = new THREE.Group();
       lamp.position.set(lc.x, 0, lc.z);
-      const poleMat = bluePoleMat.clone();
+      const poleMat = bedLampPoleMat.clone(); // postes verdes, como os da praça
       const lampGlobeMat = globeGlowMat.clone();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 4.6, 10), poleMat);
       pole.position.y = 2.3;
@@ -2799,9 +2815,7 @@ export function SocialPlaza3D({
         if (cl.group.position.x > 85) cl.group.position.x = -85;
       });
 
-      treeCrowns.forEach((tc, idx) => {
-        tc.rotation.z = Math.sin(elapsed * 2.2 + idx) * 0.04;
-      });
+      plazaFlora.update(elapsed);
 
       // Handle Teleport to Aura Zone button click
       if (teleportToAuraZoneRef.current) {
@@ -4028,6 +4042,7 @@ export function SocialPlaza3D({
       wheelieSparkPool.mesh.geometry.dispose();
       (wheelieSparkPool.mesh.material as THREE.Material).dispose();
       flagRig.dispose();
+      plazaFlora.dispose();
       knockables.clear();
       wheelTotem.dispose();
       playground.dispose();
@@ -4142,7 +4157,7 @@ export function SocialPlaza3D({
                   className="flex min-h-[38px] items-center gap-2 rounded-xl bg-sky-500/15 px-3 py-1.5 text-xs font-black text-sky-300 hover:bg-sky-500/25"
                 >
                   <Gamepad2 className="h-4 w-4 shrink-0" />
-                  <span>10 Modalidades (Jogar)</span>
+                  <span>Escolher jogo (11 modos)</span>
                 </button>
                 <button
                   type="button"

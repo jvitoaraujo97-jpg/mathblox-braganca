@@ -1,26 +1,91 @@
 @import "tailwindcss";
 
-@layer base {
-  :root {
-    --font-display: 'Outfit', system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
-  }
+/*
+ * MathBlox — sistema visual "Noite no Caeté"
+ * Base azul-rio profunda (não preto), manga como cor de ação, açaí como apoio
+ * e mangue para acertos. A escala "slate" do Tailwind é redefinida aqui para
+ * que TODAS as telas (inclusive HUDs dos jogos 3D) herdem a nova paleta.
+ */
+@theme {
+  --font-sans: 'Lexend', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Baloo 2', 'Lexend', system-ui, sans-serif;
 
+  --color-slate-50: #f2f6fc;
+  --color-slate-100: #e4ecf7;
+  --color-slate-200: #c9d7ea;
+  --color-slate-300: #a7bbd6;
+  --color-slate-400: #8199bb;
+  --color-slate-500: #5f779c;
+  --color-slate-600: #435b7f;
+  --color-slate-700: #2f4669;
+  --color-slate-800: #213656;
+  --color-slate-900: #152943;
+  --color-slate-950: #0c1b2e;
+
+  /* Tokens próprios do MathBlox */
+  --color-rio: #0c1b2e;
+  --color-correnteza: #152943;
+  --color-margem: #213656;
+  --color-manga: #ffc23d;
+  --color-manga-escura: #c98a00;
+  --color-acai: #9b6bff;
+  --color-acai-escura: #6a3fd1;
+  --color-mangue: #2bd47d;
+  --color-mangue-escura: #149152;
+  --color-urucum: #ff6b5b;
+  --color-ceu: #e9f1ff;
+}
+
+@layer base {
   html,
   body,
   #root {
-    height: 100%;
+    min-height: 100%;
     font-family: var(--font-sans);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+    background: var(--color-rio);
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--color-rio);
+    color: var(--color-ceu);
+    overflow-x: hidden;
+    overscroll-behavior-y: none;
+  }
+
+  button,
+  [role='button'] {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-manga);
+    outline-offset: 2px;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: max(16px, 1em); /* evita zoom automático no iOS */
   }
 }
 
 .font-display {
   font-family: var(--font-display);
+  letter-spacing: -0.005em;
 }
 
+/* Números de jogo: Lexend com algarismos tabulares (no lugar da fonte mono). */
 .font-mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
 
 .tabular-nums {
@@ -35,4 +100,100 @@
 
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/*
+ * Assinatura visual: o "bloco". Botões principais têm uma borda inferior
+ * sólida, como um bloco de voxel, e afundam ao toque.
+ */
+.mb-block {
+  --ledge: var(--color-manga-escura);
+  position: relative;
+  box-shadow: 0 4px 0 0 var(--ledge);
+  transform: translateY(0);
+  transition:
+    transform 90ms ease-out,
+    box-shadow 90ms ease-out,
+    filter 120ms ease-out;
+}
+.mb-block:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.mb-block:active:not(:disabled) {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 0 var(--ledge);
+}
+.mb-block:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.mb-btn-manga {
+  background: var(--color-manga);
+  color: #2a1a00;
+  --ledge: var(--color-manga-escura);
+}
+.mb-btn-mangue {
+  background: var(--color-mangue);
+  color: #04281a;
+  --ledge: var(--color-mangue-escura);
+}
+.mb-btn-acai {
+  background: var(--color-acai);
+  color: #fff;
+  --ledge: var(--color-acai-escura);
+}
+.mb-btn-ghost {
+  background: var(--color-correnteza);
+  color: var(--color-ceu);
+  --ledge: #0a1626;
+  border: 1px solid var(--color-margem);
+}
+
+/* Superfície padrão de painel */
+.mb-panel {
+  background: var(--color-correnteza);
+  border: 1px solid var(--color-margem);
+  border-radius: 1.25rem;
+}
+
+/* Fundo da tela de entrada: céu noturno com reflexo do rio */
+.mb-sky {
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgba(155, 107, 255, 0.22), transparent 60%),
+    radial-gradient(90% 50% at 100% 100%, rgba(43, 212, 125, 0.1), transparent 60%),
+    var(--color-rio);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes mb-loading {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.mb-loading-bar {
+  animation: mb-loading 1.2s ease-in-out infinite;
 }

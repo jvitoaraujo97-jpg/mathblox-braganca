@@ -28,6 +28,7 @@ import {
   setupTropicalEnvironment,
 } from './graphicsEngine';
 import { logQuestionAttempt } from '../services/researchTelemetry';
+import { createFlora } from './regionalFlora';
 import { isXpBoostActive } from '../data/dailyWheel';
 
 interface TreasureHuntGameProps {
@@ -460,13 +461,9 @@ export function TreasureHuntGame({
     seaMesh.position.y = 0.08;
     scene.add(seaMesh);
 
-    // Mangrove Edge on West Side + Coastal Palms + Rocks + Beached Boats
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.72 });
-    const mangueMat = new THREE.MeshStandardMaterial({ color: 0x166534, roughness: 0.78 });
+    // Vegetação de Ajuruteua: coqueiros nas dunas, cajueiros e açaizeiros no interior,
+    // paredão de mangue-vermelho (raízes-escora) na margem oeste. Instanciado: 1 draw call por espécie.
     const rockMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.88 });
-
-    // Coconut Palms around dunes
     const palmSpots: [number, number][] = [
       [-18, -16],
       [-6, -22],
@@ -478,50 +475,31 @@ export function TreasureHuntGame({
       [-22, 6],
       [-10, 4],
       [11, 6],
+      [26, 8],
+      [8, -27],
     ];
-    const frondGeo = new THREE.ConeGeometry(1.1, 3.4, 5);
-    for (const [px, pz] of palmSpots) {
-      const py = getDuneHeight(px, pz);
-      const palm = new THREE.Group();
-      palm.position.set(px, py, pz);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.38, 6.8, 8), trunkMat);
-      trunk.position.y = 3.4;
-      trunk.rotation.z = (px > 0 ? -1 : 1) * 0.14;
-      trunk.castShadow = preset.shadows;
-      palm.add(trunk);
-
-      const crown = new THREE.Group();
-      crown.position.set(-Math.sin(trunk.rotation.z) * 3.1, 6.7, 0);
-      for (let f = 0; f < 6; f++) {
-        const frond = new THREE.Mesh(frondGeo, leafMat);
-        const a = (f / 6) * Math.PI * 2;
-        frond.rotation.z = Math.PI * 0.6;
-        frond.rotation.y = a;
-        frond.position.set(Math.cos(a) * 1.35, -0.15, Math.sin(a) * 1.35);
-        crown.add(frond);
-      }
-      palm.add(crown);
-      scene.add(palm);
+    const onDune = (x: number, z: number, scale: number, rotY = 0) => ({
+      x,
+      z,
+      y: getDuneHeight(x, z) - 0.05,
+      scale,
+      rotY,
+    });
+    const mangroveSpots: ReturnType<typeof onDune>[] = [];
+    for (let mz = -20; mz <= 20; mz += 3.2) {
+      mangroveSpots.push(onDune(-27 + Math.sin(mz) * 1.8, mz, 0.85 + Math.abs(Math.sin(mz * 1.7)) * 0.35, mz));
+      if (Math.abs(mz) < 15) mangroveSpots.push(onDune(-31 + Math.cos(mz) * 1.5, mz + 1.6, 0.8, mz * 2));
     }
-
-    // Mangrove Cluster along West Shoreline (-28..-24)
-    for (let mz = -18; mz <= 18; mz += 6) {
-      const mx = -26 + Math.sin(mz) * 2.2;
-      const tree = new THREE.Group();
-      tree.position.set(mx, 0.1, mz);
-      for (let r = 0; r < 4; r++) {
-        const a = (r / 4) * Math.PI * 2;
-        const root = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 1.9, 6), trunkMat);
-        root.position.set(Math.cos(a) * 0.45, 0.8, Math.sin(a) * 0.45);
-        root.rotation.z = Math.cos(a) * 0.35;
-        root.rotation.x = -Math.sin(a) * 0.35;
-        tree.add(root);
-      }
-      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(2.1, 0), mangueMat);
-      canopy.position.y = 2.8;
-      tree.add(canopy);
-      scene.add(tree);
-    }
+    const treasureFlora = createFlora(
+      {
+        coqueiro: palmSpots.map(([px, pz], i) => onDune(px, pz, 0.85 + (i % 3) * 0.08, (px > 0 ? Math.PI : 0) + i * 0.4)),
+        mangue: mangroveSpots,
+        acai: [onDune(-19, -4, 0.8, 0.3), onDune(-20, -1, 0.9, 1.2), onDune(-18, 2, 0.75, 2.1)],
+        cajueiro: [onDune(2, -12, 0.8, 0.6), onDune(-4, 12, 0.75, 2.2), onDune(16, -8, 0.7, 4.0)],
+      },
+      { castShadow: preset.shadows, sway: 1.1 }
+    );
+    scene.add(treasureFlora.group);
 
     // Coastal Boulders
     for (const [rx, rz, sc] of [[-16, -6, 1.6], [16, -12, 1.9], [9, 17, 1.5], [-8, 15, 1.3], [22, 6, 1.8]]) {
@@ -682,6 +660,7 @@ export function TreasureHuntGame({
       const dt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
       elapsed += dt;
+      treasureFlora.update(elapsed);
 
       // Process Dig Request from HUD Button
       if (digRequestSpotRef.current !== null) {
