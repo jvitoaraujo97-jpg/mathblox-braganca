@@ -1,17 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Car,
+  ChevronDown,
   Coins,
   Compass,
+  Crosshair,
   Eye,
   Flame,
   Layers,
+  type LucideIcon,
   Play,
-  Sparkles,
+  Ship,
   Swords,
   Target,
-  Timer,
-  Trophy,
+  Users,
   Waves,
   Zap,
 } from 'lucide-react';
@@ -25,383 +27,462 @@ interface GameModeSelectorProps {
   onOpenMultiplayer?: () => void;
 }
 
-const MODE_CARDS: {
+interface ModeCard {
   id: GameModeType;
   title: string;
-  tag: string;
+  topic: string;
   subtitle: string;
   mechanics: string[];
-  accentColor: string;
-  borderClass: string;
-  buttonClass: string;
-}[] = [
+  color: string;
+  ledge: string;
+  ink: string;
+  icon: LucideIcon;
+  isNew?: boolean;
+  /** Modos novos calculam moedas com regras próprias (não usam o valor por acerto do nível). */
+  ownRewards?: boolean;
+}
+
+const MODE_CARDS: ModeCard[] = [
   {
     id: 'obby',
-    title: 'Torre Obby 3D',
-    tag: 'Portal Verde · Geometria, Frações & Equações',
+    title: 'Torre Obby',
+    topic: 'Geometria, frações e equações',
     subtitle:
-      'Suba a torre suspensa sobre lava, salte pelos blocos móveis e atravesse as pontes da resposta certa.',
+      'Suba a torre sobre a lava pulando de bloco em bloco e atravesse a ponte da resposta certa.',
     mechanics: [
-      'Banco temático de Geometria, Frações, Decimais e Equações',
-      'Checkpoints por andar + Trampolins de impulso',
-      'Motor anti-repetição: perguntas inéditas a cada partida',
+      'Perguntas de geometria, frações, decimais e equações',
+      'Checkpoint a cada andar e trampolins de impulso',
+      'As perguntas não se repetem entre partidas',
     ],
-    accentColor: 'text-emerald-400',
-    borderClass: 'border-emerald-500/50',
-    buttonClass: 'bg-emerald-500 hover:bg-emerald-400 text-slate-950',
+    color: '#2bd47d',
+    ledge: '#149152',
+    ink: '#04281a',
+    icon: Layers,
   },
   {
     id: 'survival',
     title: 'Arena Sobrevivência',
-    tag: 'Portal Laranja · Porcentagem, Proporção & Médias',
+    topic: 'Porcentagem, proporção e médias',
     subtitle:
-      'Tabuleiro 3x3 com 9 plataformas coloridas (A, B, C) sobre a lava. Corra para o piso certo antes do cronômetro zerar!',
+      'Nove pisos coloridos sobre a lava. Corra para o piso da resposta certa antes do tempo acabar.',
     mechanics: [
-      'Problemas contextualizados, Regra de 3, Médias e Potências',
-      'No 0s, pisos errados tremem e despencam na lava',
-      'Sobreviva às 8 ondas para ganhar o Bônus Máximo',
+      'Problemas do dia a dia, regra de três, médias e potências',
+      'Quando o tempo zera, os pisos errados caem',
+      'Sobreviva às 8 ondas para ganhar o bônus máximo',
     ],
-    accentColor: 'text-amber-400',
-    borderClass: 'border-amber-500/50',
-    buttonClass: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+    color: '#ff9f43',
+    ledge: '#c46a12',
+    ink: '#2e1500',
+    icon: Flame,
   },
   {
     id: 'turbo_race',
-    title: 'Corrida de Tabuada',
-    tag: 'Portal Azul · Tabuada & Raciocínio Rápido (950m)',
-    subtitle:
-      'Pista longa de 950m com 8 portões espaçados a cada 110m e setas luminosas no chão para cálculo mental ágil!',
+    title: 'Corrida da Tabuada',
+    topic: 'Tabuada e cálculo mental',
+    subtitle: 'Pista de 950 m com 8 portões. Escolha o portão certo rápido para ganhar turbo.',
     mechanics: [
-      '1º ao 6º Ano: Contagem, soma, subtração, tabuada direta e divisão',
-      '7º ao 9º Ano: Inteiros negativos, raízes, potências e cálculo mental',
-      '6 a 8s entre portões + Mega Turbo 2.2x nos acertos',
+      '1º ao 6º ano: contagem, as quatro operações e tabuada',
+      '7º ao 9º ano: inteiros negativos, raízes e potências',
+      'Cada acerto dá um turbo de 2,2×',
     ],
-    accentColor: 'text-sky-400',
-    borderClass: 'border-sky-500/50',
-    buttonClass: 'bg-sky-500 hover:bg-sky-400 text-slate-950',
+    color: '#4cc3ff',
+    ledge: '#1a85bf',
+    ink: '#00243a',
+    icon: Zap,
   },
   {
     id: 'vehicle_rally',
-    title: 'Rali de Kart 2.0',
-    tag: 'Portal Dourado · Curvas, Drift & Praia de Ajuruteua',
-    subtitle:
-      'Circuito sinuoso na Estrada de Ajuruteua (PA-458) com Drift com Mini-Turbo, zebras PBR, rampas de salto e chegada na praia!',
+    title: 'Rali de Kart',
+    topic: 'Curvas e drift até Ajuruteua',
+    subtitle: 'Corra pela PA-458 até a praia, com drift, rampas de salto e 8 portais de perguntas.',
     mechanics: [
-      'Segure DRIFT nas curvas para soltar faíscas e carregar Mini-Turbo (+45%)',
-      'Assistência de Curva opcional (ativada por padrão para 1º ao 3º Ano)',
-      'Desvie de lama e cones, salte rampas e atravesse os 8 portais',
+      'Segure DRIFT nas curvas para carregar o mini-turbo',
+      'Assistência de curva ligada para 1º ao 3º ano',
+      'Desvie de lama e cones e salte nas rampas',
     ],
-    accentColor: 'text-yellow-300',
-    borderClass: 'border-yellow-400/60',
-    buttonClass: 'bg-yellow-400 hover:bg-yellow-300 text-slate-950',
+    color: '#ffc23d',
+    ledge: '#c98a00',
+    ink: '#2a1a00',
+    icon: Car,
   },
   {
     id: 'penalty',
     title: 'Pênaltis da Matemática',
-    tag: 'Portal Estádio · Estádio do Caeté (Futebol 3D)',
-    subtitle:
-      'Vista sua camisa de time, mire nos 3 alvos luminosos do gol (A, B, C) e faça golaços acertando questões BNCC!',
+    topic: 'Futebol no Estádio do Caeté',
+    subtitle: 'Vista a camisa do seu time e chute no alvo da resposta certa. Cada acerto é gol.',
     mechanics: [
-      '8 cobranças de pênalti com goleiro articulado e torcida vibrante',
-      'Toque direto nos alvos do gol 3D ou use os botões elevados A, B e C',
-      'Desbloqueie o título ⚽ Artilheiro do Caeté marcando gols!',
+      '8 cobranças contra um goleiro de verdade',
+      'Toque no alvo do gol ou use os botões A, B e C',
+      'Marque gols para ganhar o título Artilheiro do Caeté',
     ],
-    accentColor: 'text-emerald-300',
-    borderClass: 'border-emerald-400/60',
-    buttonClass: 'bg-emerald-400 hover:bg-emerald-300 text-slate-950',
+    color: '#34e0a1',
+    ledge: '#16a06d',
+    ink: '#02281a',
+    icon: Target,
   },
   {
     id: 'caete_boat',
     title: 'Regata no Rio Caeté',
-    tag: 'Portal Turquesa · Cálculo Mental Fluvial (Rio Caeté)',
-    subtitle:
-      'Pilote uma voadeira de alumínio entre açaizeiros, miritizeiros e manguezais até a Orla de Bragança e o Trapiche do Caeté!',
+    topic: 'Cálculo mental no rio',
+    subtitle: 'Pilote uma voadeira entre açaizeiros e manguezais até a orla de Bragança.',
     mechanics: [
-      '8 estágios de boias luminosas (A, B, C) com barra regressiva de 10s',
-      'Desvie de balseiros, bancos de areia e ilhotas de mururé com Turbo de Popa',
-      'Complete a travessia ou acerte 8 boias para desbloquear ⚓ Comandante do Caeté!',
+      '8 trechos com boias A, B e C e 10 segundos para decidir',
+      'Desvie de troncos e bancos de areia com o turbo de popa',
+      'Complete a travessia para ganhar o título Comandante do Caeté',
     ],
-    accentColor: 'text-teal-300',
-    borderClass: 'border-teal-400/60',
-    buttonClass: 'bg-teal-400 hover:bg-teal-300 text-slate-950',
+    color: '#2ee6d0',
+    ledge: '#13a393',
+    ink: '#00302a',
+    icon: Ship,
   },
   {
     id: 'rising_tide',
-    title: '🌊 A Maré Subiu! (Ajuruteua)',
-    tag: 'NOVO · Sobrevivência 3D na Praia de Ajuruteua',
+    title: 'A Maré Subiu!',
+    topic: 'Múltiplos, frações e equações',
     subtitle:
-      'A maré de Ajuruteua vai subir em 7 segundos! Corra e pule nos trapiches de madeira com a resposta correta antes que a água cubra a areia!',
+      'A maré de Ajuruteua sobe em 7 segundos. Pule no trapiche da resposta certa antes da água chegar.',
     mechanics: [
-      '6 ondas cronometradas com 12 trapiches elevados e placas luminosas',
-      'Comandos BNCC da sua série: múltiplos, equivalências, frações e equações',
-      '3 vidas · Fique seco no trapiche certo para multiplicar XP e BloxCoins!',
+      '6 ondas com 12 trapiches e placas de resposta',
+      'Perguntas do seu ano escolar',
+      '3 vidas. Ficar seco multiplica XP e BloxCoins',
     ],
-    accentColor: 'text-cyan-300',
-    borderClass: 'border-cyan-400/60',
-    buttonClass: 'bg-cyan-400 hover:bg-cyan-300 text-slate-950',
+    color: '#5fd4ff',
+    ledge: '#2093c2',
+    ink: '#00263a',
+    icon: Waves,
+    isNew: true,
+    ownRewards: true,
   },
   {
     id: 'math_runner',
-    title: '⚡ Corredor Multiplicador',
-    tag: 'NOVO · Tropa de Mini-Robôs & Golem Numérico',
+    title: 'Corredor Multiplicador',
+    topic: 'Operações e estratégia',
     subtitle:
-      'Lidere uma tropa de mini-robôs em alta velocidade! Escolha o portão holográfico com a melhor operação matemática e esmague o Golem Numérico!',
+      'Lidere uma tropa de mini-robôs. Escolha o portão com a melhor conta e derrote o Golem Numérico.',
     mechanics: [
-      '8 pares de portões holográficos lado a lado (+, −, ×, ÷, %, potências)',
-      'Tropa dinâmica 3D em 60 FPS crescendo em tempo real a cada decisão',
-      'Arena Final com 3 muros numerados e batalha épica contra o Golem Numérico!',
+      '8 pares de portões com +, −, ×, ÷, % e potências',
+      'Sua tropa cresce ou diminui a cada escolha',
+      'Batalha final contra o Golem Numérico',
     ],
-    accentColor: 'text-violet-300',
-    borderClass: 'border-violet-400/60',
-    buttonClass: 'bg-violet-400 hover:bg-violet-300 text-slate-950',
+    color: '#b18cff',
+    ledge: '#7a52d6',
+    ink: '#1c0a40',
+    icon: Zap,
+    isNew: true,
+    ownRewards: true,
   },
   {
     id: 'prop_hunt',
-    title: '🎭 Esconde-Esconde (Prop Hunt)',
-    tag: 'NOVO · Solo vs Bots OU Sala Multiplayer Realtime',
+    title: 'Esconde-Esconde',
+    topic: 'Contra robôs ou com amigos',
     subtitle:
-      'Vire paneiro de açaí, cone, vaso ou banquinho na Vila de Bragança! Use Bomba de Fumaça ou Radar Sonoro respondendo questões BNCC!',
+      'Vire paneiro de açaí, cone ou banquinho na Vila de Bragança. Acerte perguntas para ganhar poderes.',
     mechanics: [
-      'Jogue na hora contra Bots inteligentes ou entre em Sala Multiplayer Online',
-      'Escondido: transforme-se em objetos 3D, trave posição e solte fumaça',
-      'Pegador: investigue objetos suspeitos e ative o Radar Sonoro 3D por 6s!',
+      'Jogue contra robôs ou crie uma sala com amigos',
+      'Escondido: vire um objeto, fique parado e solte fumaça',
+      'Pegador: investigue objetos e use o radar por 6 segundos',
     ],
-    accentColor: 'text-fuchsia-300',
-    borderClass: 'border-fuchsia-400/60',
-    buttonClass: 'bg-fuchsia-400 hover:bg-fuchsia-300 text-slate-950',
+    color: '#ff7ad9',
+    ledge: '#c2409f',
+    ink: '#3a0030',
+    icon: Eye,
+    isNew: true,
+    ownRewards: true,
   },
   {
     id: 'treasure_hunt',
-    title: '🧭 Caça ao Tesouro',
-    tag: 'NOVO · Dunas de Ajuruteua & Cadeado Numérico 3D',
+    title: 'Caça ao Tesouro',
+    topic: 'Pistas e cadeados de 3 números',
     subtitle:
-      'Use o Detector de Metais 3D com sonar progressivo pelas Dunas de Ajuruteua, desenterre 5 baús piratas e destrave cofres de 3 dígitos!',
+      'Use o detector de metais nas dunas de Ajuruteua, desenterre 5 baús e abra os cadeados.',
     mechanics: [
-      'Detector 3D com LED dinâmico (azul → amarelo → verde) e bipe de sonar',
-      '5 baús escondidos com roldanas numéricas (0–9) e 3 pistas BNCC encadeadas',
-      'Colecione as 5 relíquias bragantinas para ganhar o Bônus Máximo de XP e Coins!',
+      'O detector muda de cor e apita mais perto do baú',
+      'Cada cadeado tem 3 pistas de matemática',
+      'Junte as 5 relíquias para o bônus máximo',
     ],
-    accentColor: 'text-amber-300',
-    borderClass: 'border-amber-400/60',
-    buttonClass: 'bg-amber-400 hover:bg-amber-300 text-slate-950',
+    color: '#ffb347',
+    ledge: '#c47a12',
+    ink: '#2e1800',
+    icon: Compass,
+    isNew: true,
+    ownRewards: true,
   },
   {
     id: 'battle_royale',
-    title: '🎯 Batalha Royale Edu',
-    tag: 'NOVO · Arena Laser 10 Jogadores (Amigos + Bots)',
+    title: 'Batalha Royale',
+    topic: 'Arena de laser com 10 jogadores',
     subtitle:
-      'Arena de Paintball de Energia na Ilha de Bragança! Sobreviva à Zona Segura holográfica e destrave Escudos + Super-Disparo Triplo com questões BNCC!',
+      'Paintball de energia na Ilha de Bragança. Acerte perguntas para ganhar escudo e disparo triplo.',
     mechanics: [
-      '10 competidores na ilha (amigos online + preenchimento automático com Bots em 8s)',
-      'Botão ATIRAR com mira inteligente + Zona Segura diminuindo a cada 25s',
-      'Abra Caixas de Suprimento ou use Recarga Turbo: acerte 1 questão = +50 Escudo & Super-Disparo 12s!',
+      '10 jogadores: amigos online e robôs completam a sala',
+      'Mira automática e zona segura que encolhe a cada 25 s',
+      'Cada acerto dá +50 de escudo e disparo triplo por 12 s',
     ],
-    accentColor: 'text-rose-400',
-    borderClass: 'border-rose-500/60',
-    buttonClass: 'bg-rose-500 hover:bg-rose-400 text-white',
+    color: '#ff6b5b',
+    ledge: '#c23a2c',
+    ink: '#fff',
+    icon: Crosshair,
+    isNew: true,
+    ownRewards: true,
   },
 ];
 
+const DIFFICULTY_LABEL: Record<TowerDifficulty, string> = {
+  bronze: 'Bronze',
+  silver: 'Prata',
+  gold: 'Ouro',
+};
+
 export function GameModeSelector({
   student,
-  initialMode = 'obby',
   onStartMode,
   onOpenMultiplayer,
 }: GameModeSelectorProps) {
   const [selectedWorldId, setSelectedWorldId] = useState<number>(student.worldId);
   const [selectedDifficulty, setSelectedDifficulty] = useState<TowerDifficulty>('gold');
-  const [highlightedMode, setHighlightedMode] = useState<GameModeType>(initialMode);
+  const [openDetails, setOpenDetails] = useState<GameModeType | null>(null);
 
   const selectedWorld = useMemo(() => getWorldById(selectedWorldId), [selectedWorldId]);
   const activeDiff = useMemo(
     () => TOWER_DIFFICULTIES.find((d) => d.id === selectedDifficulty) || TOWER_DIFFICULTIES[2],
-    [selectedDifficulty]
+    [selectedDifficulty],
   );
+  const isOwnGrade = selectedWorld.id === student.worldId;
+  const worldRowRef = useRef<HTMLDivElement>(null);
+
+  // Mostra o ano do aluno na faixa de anos (no celular ele pode estar fora da tela)
+  useEffect(() => {
+    const row = worldRowRef.current;
+    const active = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row && active)
+      row.scrollLeft = active.offsetLeft - row.clientWidth / 2 + active.clientWidth / 2;
+  }, []);
 
   return (
-    <div className="space-y-6">
-      {/* Step 1: Série / Mundo + Dificuldade Selector */}
-      <div className="rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6 shadow-xl">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold text-sky-400">
-              Motor Anti-Repetição Ativo · Mundo {selectedWorld.id} ({selectedWorld.grade})
-              {selectedWorld.id === student.worldId ? ' · Sua Série Atual' : ' · Modo Revisão'}
-            </p>
-            <h2 className="mt-1 font-display text-2xl sm:text-3xl font-extrabold text-white">
-              {selectedWorld.title} — {selectedWorld.subtitle}
-            </h2>
-            <p className="mt-1.5 text-xs text-slate-400">
-              Temas da série: {selectedWorld.topics.join(' · ')}
-            </p>
-          </div>
+    <div className="space-y-5">
+      <section className="mb-panel p-4 sm:p-5" aria-labelledby="titulo-mundo">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <p className="text-sm text-slate-400">
+            {isOwnGrade ? 'Seu ano escolar' : 'Revisão de outro ano'}
+          </p>
+          <p className="text-sm text-slate-400">{selectedWorld.grade}</p>
+        </div>
+        <h2
+          id="titulo-mundo"
+          className="mt-0.5 font-display text-2xl font-bold leading-tight text-white sm:text-3xl"
+        >
+          {selectedWorld.title}
+        </h2>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-300">
+          {selectedWorld.subtitle}
+        </p>
 
-          {/* Series Switcher */}
-          <div className="flex flex-col gap-1.5 shrink-0">
-            <span className="text-[11px] font-medium text-slate-400">
-              Série / Mundo das questões:
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {WORLDS.map((w) => {
-                const active = w.id === selectedWorldId;
-                return (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => setSelectedWorldId(w.id)}
-                    className={`min-h-[36px] rounded-xl px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'border border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-white'
-                    }`}
-                  >
-                    {w.grade}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+        <div
+          ref={worldRowRef}
+          className="no-scrollbar relative -mx-4 mt-4 flex gap-1.5 overflow-x-auto px-4 sm:-mx-5 sm:px-5"
+          role="group"
+          aria-label="Ano das perguntas"
+        >
+          {WORLDS.map((w) => {
+            const active = w.id === selectedWorldId;
+            const own = w.id === student.worldId;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => setSelectedWorldId(w.id)}
+                aria-pressed={active}
+                className={`relative h-10 shrink-0 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-amber-300 text-amber-950'
+                    : 'bg-slate-950 text-slate-300 hover:text-white'
+                }`}
+              >
+                {w.grade}
+                {own && !active && (
+                  <span
+                    className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-amber-300"
+                    aria-label="seu ano"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        {/* Difficulty / Reward Tier Selector */}
-        <div className="mt-5 border-t border-slate-800 pt-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <Coins className="h-4 w-4 text-amber-400" />
-              <span className="text-xs font-bold text-slate-200">
-                Nível de Recompensa por Desempenho:
-              </span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 sm:w-auto">
-              {TOWER_DIFFICULTIES.map((diff) => {
-                const active = diff.id === selectedDifficulty;
-                return (
-                  <button
-                    key={diff.id}
-                    type="button"
-                    onClick={() => setSelectedDifficulty(diff.id)}
-                    className={`flex flex-col items-center justify-center rounded-xl border px-3.5 py-2 text-center transition-all ${
-                      active
-                        ? 'border-amber-400 bg-amber-400/15 text-white ring-2 ring-amber-400/20'
-                        : 'border-slate-800 bg-slate-950 text-slate-400 hover:border-slate-700 hover:text-white'
-                    }`}
+        <div className="mt-4 border-t border-slate-800 pt-4">
+          <p className="flex items-center gap-1.5 text-sm font-medium text-slate-200">
+            <Coins className="h-4 w-4 text-amber-300" />
+            Recompensa por acerto
+          </p>
+          <div
+            className="mt-2 grid grid-cols-3 gap-2 sm:max-w-md"
+            role="group"
+            aria-label="Nível de recompensa"
+          >
+            {TOWER_DIFFICULTIES.map((diff) => {
+              const active = diff.id === selectedDifficulty;
+              return (
+                <button
+                  key={diff.id}
+                  type="button"
+                  onClick={() => setSelectedDifficulty(diff.id)}
+                  aria-pressed={active}
+                  className={`flex flex-col items-center justify-center rounded-2xl border-2 py-2 transition-colors ${
+                    active
+                      ? 'border-amber-300 bg-amber-300/10'
+                      : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`font-display text-base font-bold ${active ? 'text-white' : 'text-slate-300'}`}
                   >
-                    <span className={`font-display text-xs font-extrabold ${diff.badgeColor}`}>
-                      {diff.name.replace('Torre ', '')}
-                    </span>
-                    <span className="mt-0.5 font-mono text-[11px] font-bold text-amber-300 tabular-nums">
-                      +{diff.coinsPerQuestion} Coins/acerto
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    {DIFFICULTY_LABEL[diff.id]}
+                  </span>
+                  <span className="text-xs font-semibold tabular-nums text-amber-300">
+                    +{diff.coinsPerQuestion} moedas
+                  </span>
+                </button>
+              );
+            })}
           </div>
+          <p className="mt-2 text-[13px] text-slate-400">
+            {activeDiff.stagesCount} etapas, mais {activeDiff.completionBonusCoins} moedas ao
+            terminar.
+          </p>
         </div>
-      </div>
+      </section>
 
-      {/* Banner Destaque: Arena Multiplayer Online (Kart 2-6P & Duelo 1v1) */}
       {onOpenMultiplayer && (
-        <div className="flex flex-col gap-4 rounded-3xl border-2 border-cyan-400/50 bg-gradient-to-r from-cyan-950/90 via-slate-900 to-blue-950/90 p-5 shadow-xl sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-black text-cyan-300">
-              <Swords className="h-3.5 w-3.5" />
-              NOVO · MULTIPLAYER EM TEMPO REAL (FAIR PLAY BNCC)
+        <section className="flex flex-col gap-3 rounded-[1.25rem] border border-violet-400/30 bg-violet-500/10 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div className="flex items-start gap-3">
+            <span
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-400 text-white"
+              style={{ boxShadow: 'inset 0 -4px 0 rgba(0,0,0,0.2)' }}
+            >
+              <Users className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="font-display text-xl font-bold leading-tight text-white">
+                Jogue com seus amigos
+              </h3>
+              <p className="mt-0.5 text-sm text-slate-300">
+                Kart de 2 a 6 jogadores ou duelo 1 contra 1. Cada um responde perguntas do próprio
+                ano.
+              </p>
             </div>
-            <h3 className="mt-1.5 font-display text-xl sm:text-2xl font-black text-white">
-              Arena Multiplayer — Kart 2 a 6 Jogadores &amp; Duelo 1v1
-            </h3>
-            <p className="mt-1 text-xs text-slate-300">
-              Crie uma Sala Privada de 4 dígitos para amigos ou entre na Fila Pública! Alunos de
-              séries diferentes competem juntos com perguntas justas do seu próprio ano.
-            </p>
           </div>
           <button
             type="button"
             onClick={onOpenMultiplayer}
-            className="flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-blue-500 px-5 py-3 font-display text-xs sm:text-sm font-black text-slate-950 shadow-lg transition hover:brightness-110 active:scale-95"
+            className="mb-block mb-btn-acai flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl px-5 font-display text-base font-bold"
           >
             <Swords className="h-4 w-4" />
-            <span>ENTRAR NA ARENA MULTIPLAYER</span>
+            Criar ou entrar em sala
           </button>
-        </div>
+        </section>
       )}
 
-      {/* Step 2: 6 Modalidades de Jogo 3D */}
-      <div className="grid gap-5 md:grid-cols-2">
-        {MODE_CARDS.map((card) => {
-          const isHighlighted = highlightedMode === card.id;
-          return (
-            <div
-              key={card.id}
-              onClick={() => setHighlightedMode(card.id)}
-              className={`flex flex-col justify-between rounded-3xl border bg-slate-900 p-6 transition-all cursor-pointer ${
-                isHighlighted
-                  ? `${card.borderClass} ring-2 ring-white/10 shadow-xl`
-                  : 'border-slate-800 hover:border-slate-700'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`text-xs font-bold ${card.accentColor}`}>{card.tag}</span>
-                  <span className="inline-flex items-center gap-1 rounded-lg bg-slate-950 px-2.5 py-1 font-mono text-[11px] font-bold text-amber-400 border border-slate-800">
-                    <Trophy className="h-3 w-3" />+{activeDiff.completionBonusCoins} Bônus Final
-                  </span>
-                </div>
-
-                <div className="mt-3 flex items-center gap-2.5">
-                  {card.id === 'obby' && <Layers className="h-6 w-6 text-emerald-400 shrink-0" />}
-                  {card.id === 'survival' && <Flame className="h-6 w-6 text-amber-400 shrink-0" />}
-                  {card.id === 'turbo_race' && <Zap className="h-6 w-6 text-sky-400 shrink-0" />}
-                  {card.id === 'vehicle_rally' && <Car className="h-6 w-6 text-yellow-300 shrink-0" />}
-                  {card.id === 'penalty' && <Target className="h-6 w-6 text-emerald-300 shrink-0" />}
-                  {card.id === 'caete_boat' && <Waves className="h-6 w-6 text-teal-300 shrink-0" />}
-                  {card.id === 'rising_tide' && <Waves className="h-6 w-6 text-cyan-300 shrink-0" />}
-                  {card.id === 'math_runner' && <Zap className="h-6 w-6 text-violet-300 shrink-0" />}
-                  {card.id === 'prop_hunt' && <Eye className="h-6 w-6 text-fuchsia-300 shrink-0" />}
-                  {card.id === 'treasure_hunt' && <Compass className="h-6 w-6 text-amber-300 shrink-0" />}
-                  {card.id === 'battle_royale' && <Target className="h-6 w-6 text-rose-400 shrink-0" />}
-                  <h3 className="font-display text-2xl font-extrabold text-white">{card.title}</h3>
-                </div>
-
-                <p className="mt-2 text-xs leading-relaxed text-slate-300">{card.subtitle}</p>
-
-                <ul className="mt-4 space-y-2 border-t border-slate-800/90 pt-4 text-xs text-slate-300">
-                  {card.mechanics.map((m, idx) => (
-                    <li key={idx} className="flex items-start gap-2">
-                      <Sparkles className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${card.accentColor}`} />
-                      <span>{m}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="mt-4 flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Timer className="h-3.5 w-3.5 text-sky-400" />
-                    Recompensa ({activeDiff.name.replace('Torre ', '')}):
-                  </span>
-                  <span className="font-mono font-bold text-amber-400 tabular-nums">
-                    +{activeDiff.coinsPerQuestion} Coins / questão
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onStartMode(card.id, selectedWorld.id, selectedDifficulty);
-                }}
-                className={`mt-6 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl px-5 py-3.5 font-display text-sm font-extrabold shadow-lg transition-all active:scale-[0.98] ${card.buttonClass}`}
+      <section aria-labelledby="titulo-modos">
+        <h2 id="titulo-modos" className="font-display text-2xl font-bold text-white">
+          Escolha o jogo
+        </h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {MODE_CARDS.map((card) => {
+            const Icon = card.icon;
+            const open = openDetails === card.id;
+            return (
+              <article
+                key={card.id}
+                className="mb-panel flex flex-col p-4"
+                style={{ boxShadow: `inset 0 4px 0 ${card.color}` }}
               >
-                <Play className="h-4 w-4 fill-current" />
-                <span>JOGAR {card.title.toUpperCase()}</span>
-              </button>
-            </div>
-          );
-        })}
-      </div>
+                <div className="flex items-start gap-3">
+                  <span
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl"
+                    style={{
+                      background: card.color,
+                      color: card.ink,
+                      boxShadow: `inset 0 -4px 0 ${card.ledge}`,
+                    }}
+                  >
+                    <Icon className="h-6 w-6" strokeWidth={2.4} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-display text-xl font-bold leading-tight text-white">
+                        {card.title}
+                      </h3>
+                      {card.isNew && (
+                        <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                          Novo
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[13px] text-slate-400">{card.topic}</p>
+                  </div>
+                </div>
+
+                <p className="mt-3 text-sm leading-relaxed text-slate-300">{card.subtitle}</p>
+
+                <button
+                  type="button"
+                  onClick={() => setOpenDetails(open ? null : card.id)}
+                  aria-expanded={open}
+                  className="mt-2 flex items-center gap-1 self-start rounded-lg py-1 text-[13px] font-semibold text-slate-300 hover:text-white"
+                >
+                  Como jogar
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {open && (
+                  <ul className="mt-1 space-y-1.5 text-[13px] leading-snug text-slate-300">
+                    {card.mechanics.map((m) => (
+                      <li key={m} className="flex gap-2">
+                        <span
+                          className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full"
+                          style={{ background: card.color }}
+                        />
+                        {m}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                  {card.ownRewards ? (
+                    <span className="text-[13px] text-slate-400">Moedas por desempenho</span>
+                  ) : (
+                    <span className="text-[13px] tabular-nums text-slate-400">
+                      <span className="font-semibold text-amber-300">
+                        +{activeDiff.coinsPerQuestion}
+                      </span>{' '}
+                      por acerto
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onStartMode(card.id, selectedWorld.id, selectedDifficulty)}
+                    className="mb-block flex h-12 items-center justify-center gap-2 rounded-xl px-6 font-display text-base font-bold"
+                    style={
+                      {
+                        background: card.color,
+                        color: card.ink,
+                        '--ledge': card.ledge,
+                      } as React.CSSProperties
+                    }
+                    aria-label={`Jogar ${card.title}`}
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    Jogar
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

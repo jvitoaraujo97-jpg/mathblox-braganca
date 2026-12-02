@@ -4142,7 +4142,7 @@ export function SocialPlaza3D({
                   className="flex min-h-[38px] items-center gap-2 rounded-xl bg-sky-500/15 px-3 py-1.5 text-xs font-black text-sky-300 hover:bg-sky-500/25"
                 >
                   <Gamepad2 className="h-4 w-4 shrink-0" />
-                  <span>10 Modalidades (Jogar)</span>
+                  <span>Escolher jogo (11 modos)</span>
                 </button>
                 <button
                   type="button"

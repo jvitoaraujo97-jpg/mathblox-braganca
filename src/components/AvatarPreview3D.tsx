@@ -61,7 +61,11 @@ export function AvatarPreview3D({
       alpha: true,
       powerPreference: 'high-performance',
     });
-    renderer.setSize(width, height);
+    // CSS controla o tamanho do canvas (100%), evitando que ele empurre o layout no celular
+    renderer.setSize(width, height, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -142,7 +146,7 @@ export function AvatarPreview3D({
       const h = container.clientHeight || 260;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     });
     ro.observe(container);
 

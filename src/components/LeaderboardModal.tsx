@@ -232,12 +232,12 @@ export function LeaderboardPanel({
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-800 bg-slate-950/70 text-xs text-slate-400">
                   <tr>
-                    <th className="px-4 py-3.5 font-semibold">Posição</th>
-                    <th className="px-4 py-3.5 font-semibold">Nome</th>
-                    <th className="px-4 py-3.5 font-semibold">Série</th>
-                    <th className="px-4 py-3.5 font-semibold">Colégio</th>
-                    <th className="px-4 py-3.5 font-semibold text-right">Precisão</th>
-                    <th className="px-4 py-3.5 font-semibold text-right">Pontuação</th>
+                    <th className="px-3 py-3.5 font-semibold sm:px-4">#</th>
+                    <th className="px-3 py-3.5 font-semibold sm:px-4">Nome</th>
+                    <th className="hidden px-4 py-3.5 font-semibold md:table-cell">Série</th>
+                    <th className="hidden px-4 py-3.5 font-semibold md:table-cell">Colégio</th>
+                    <th className="hidden px-4 py-3.5 font-semibold text-right sm:table-cell">Precisão</th>
+                    <th className="px-3 py-3.5 font-semibold text-right sm:px-4">Pontos</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
@@ -253,10 +253,10 @@ export function LeaderboardPanel({
                         key={stu.id}
                         className={isMe ? 'bg-sky-500/10' : 'hover:bg-slate-800/40'}
                       >
-                        <td className="px-4 py-3.5 font-mono text-xs font-bold text-slate-300 tabular-nums">
-                          #{idx + 1}
+                        <td className="px-3 py-3.5 font-mono text-xs font-bold text-slate-300 tabular-nums sm:px-4">
+                          {idx + 1}
                         </td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-3 py-3 sm:px-4">
                           <div className="flex items-center gap-2.5">
                             <span
                               className="h-3.5 w-3.5 rounded-sm shrink-0"
@@ -268,6 +268,9 @@ export function LeaderboardPanel({
                               }`}
                             >
                               {stu.name}
+                              <span className="block text-[11px] font-normal text-slate-400 md:hidden">
+                                {stu.grade}, {normalizeSchoolName(stu.school)}
+                              </span>
                             </span>
                             {club && (
                               <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -276,16 +279,16 @@ export function LeaderboardPanel({
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-300 whitespace-nowrap">
+                        <td className="hidden px-4 py-3.5 text-xs text-slate-300 whitespace-nowrap md:table-cell">
                           {stu.grade}
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-300">
+                        <td className="hidden px-4 py-3.5 text-xs text-slate-300 md:table-cell">
                           {normalizeSchoolName(stu.school)}
                         </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs text-emerald-400 tabular-nums">
+                        <td className="hidden px-4 py-3.5 text-right font-mono text-xs text-emerald-400 tabular-nums sm:table-cell">
                           {acc}% ({stu.questionsCorrect}/{stu.questionsAnswered})
                         </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-sm font-bold text-amber-400 tabular-nums whitespace-nowrap">
+                        <td className="px-3 py-3.5 text-right font-mono text-sm font-bold text-amber-400 tabular-nums whitespace-nowrap sm:px-4">
                           {stu.xp} XP
                         </td>
                       </tr>
@@ -415,10 +418,10 @@ export function LeaderboardPanel({
                   <tr>
                     <th className="px-4 py-3.5 font-semibold">Pos.</th>
                     <th className="px-4 py-3.5 font-semibold">Colégio / Escola</th>
-                    <th className="px-4 py-3.5 font-semibold text-center">Alunos</th>
+                    <th className="hidden px-4 py-3.5 font-semibold text-center sm:table-cell">Alunos</th>
                     <th className="px-4 py-3.5 font-semibold text-right">XP Semanal</th>
-                    <th className="px-4 py-3.5 font-semibold text-right">Média XP/Aluno</th>
-                    <th className="px-4 py-3.5 font-semibold text-right">Taxa Acerto</th>
+                    <th className="hidden px-4 py-3.5 font-semibold text-right md:table-cell">Média XP/Aluno</th>
+                    <th className="hidden px-4 py-3.5 font-semibold text-right md:table-cell">Taxa Acerto</th>
                     <th className="px-4 py-3.5 font-semibold text-right">XP Total</th>
                   </tr>
                 </thead>
@@ -455,16 +458,16 @@ export function LeaderboardPanel({
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-center font-mono text-xs text-slate-300 tabular-nums">
+                        <td className="hidden px-4 py-3.5 text-center font-mono text-xs text-slate-300 tabular-nums sm:table-cell">
                           {entry.totalStudents}
                         </td>
                         <td className="px-4 py-3.5 text-right font-mono text-xs font-bold text-cyan-300 tabular-nums">
                           +{entry.weeklyXp} XP
                         </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-bold text-sky-300 tabular-nums">
+                        <td className="hidden px-4 py-3.5 text-right font-mono text-xs font-bold text-sky-300 tabular-nums md:table-cell">
                           {entry.avgXpPerStudent} XP
                         </td>
-                        <td className="px-4 py-3.5 text-right font-mono text-xs font-bold text-emerald-400 tabular-nums">
+                        <td className="hidden px-4 py-3.5 text-right font-mono text-xs font-bold text-emerald-400 tabular-nums md:table-cell">
                           {entry.avgAccuracyPct}%
                         </td>
                         <td className="px-4 py-3.5 text-right font-mono text-sm font-black text-amber-400 tabular-nums whitespace-nowrap">

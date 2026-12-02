@@ -156,7 +156,11 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
       alpha: true,
       powerPreference: 'high-performance',
     });
-    renderer.setSize(width, height);
+    // CSS controla o tamanho do canvas (100%), evitando que ele empurre o layout no celular
+    renderer.setSize(width, height, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -292,7 +296,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
       const h = container.clientHeight || 320;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     });
     ro.observe(container);
 
@@ -512,9 +516,9 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
   const selectedCanAfford = student.coins >= selectedItem.price;
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
       {/* Left/Top: Palco 3D Interativo 360° */}
-      <section className="lg:col-span-5 rounded-3xl border border-slate-800 bg-slate-900 p-5 shadow-xl lg:sticky lg:top-20">
+      <section className="min-w-0 lg:col-span-5 rounded-3xl border border-slate-800 bg-slate-900 p-5 shadow-xl lg:sticky lg:top-20">
         <div className="flex items-center justify-between gap-2">
           <div>
             <p className="text-xs font-semibold text-emerald-400">
@@ -681,7 +685,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
       </section>
 
       {/* Right: Mega Vestiário 3D — Fantasias, Times & Acessórios */}
-      <section className="lg:col-span-7">
+      <section className="min-w-0 lg:col-span-7">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -744,7 +748,7 @@ export function AvatarShop3D({ student, onUpdateStudent }: AvatarShop3DProps) {
           </div>
         </div>
 
-        <div className="mt-4 grid gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
           {filteredItems.map((item) => {
             const owned = isOwned(item);
             const equipped = isEquipped(item);

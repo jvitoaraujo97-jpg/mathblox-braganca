@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyRound,
   Lock,
@@ -16,6 +16,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { AVATAR_COLOR_PALETTE } from '../data/shopItems';
 import { ORDERED_GRADES } from '../data/worlds';
 import { GradeLevel, StudentProfile } from '../types/game';
+import { BrandWordmark, InitialAvatar, PinBoxes } from './ui';
 
 interface AuthPortalProps {
   students: StudentProfile[];
@@ -23,7 +24,7 @@ interface AuthPortalProps {
   onRefreshStudents: () => Promise<void>;
   onLoginStudent: (
     studentId: string,
-    enteredPin: string
+    enteredPin: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   onRegisterStudent: (input: {
     name: string;
@@ -54,9 +55,7 @@ export function AuthPortal({
   onEnterAdmin,
 }: AuthPortalProps) {
   const [studentTab, setStudentTab] = useState<'login' | 'register'>('login');
-  const [audioSettings, setAudioSettings] = useState(() =>
-    soundEngine.getSettings()
-  );
+  const [audioSettings, setAudioSettings] = useState(() => soundEngine.getSettings());
   const [refreshingList, setRefreshingList] = useState(false);
 
   useEffect(() => {
@@ -80,10 +79,13 @@ export function AuthPortal({
 
   const handleToggleMusic = () => {
     soundEngine.startBgm('plaza');
+    const restoreVolume = audioSettings.bgmVolume > 0 ? {} : { bgmVolume: 55 };
     if (audioSettings.muted) {
-      soundEngine.updateSettings({ muted: false, bgmEnabled: true });
+      soundEngine.updateSettings({ muted: false, bgmEnabled: true, ...restoreVolume });
+    } else if (!audioSettings.bgmEnabled) {
+      soundEngine.updateSettings({ bgmEnabled: true, ...restoreVolume });
     } else {
-      soundEngine.updateSettings({ bgmEnabled: !audioSettings.bgmEnabled });
+      soundEngine.updateSettings({ bgmEnabled: false });
     }
   };
 
@@ -92,7 +94,7 @@ export function AuthPortal({
     soundEngine.updateSettings({
       muted: false,
       bgmEnabled: val > 0,
-      bgmVolume: val,
+      bgmVolume: Math.max(0, Math.min(100, Math.round(val))),
     });
   };
 
@@ -103,6 +105,7 @@ export function AuthPortal({
   const [loginPin, setLoginPin] = useState('');
   const [loginError, setLoginError] = useState('');
   const [submittingLogin, setSubmittingLogin] = useState(false);
+  const pinPanelRef = useRef<HTMLElement>(null);
 
   // Sub-tab 2: Open Registration (Novo Aluno)
   const [regName, setRegName] = useState('');
@@ -134,7 +137,7 @@ export function AuthPortal({
   // Only resolves when the user explicitly clicked a student card (never auto-selects index 0 or latest updated_at)
   const selectedStudent = useMemo(
     () => (selectedStudentId ? students.find((s) => s.id === selectedStudentId) || null : null),
-    [students, selectedStudentId]
+    [students, selectedStudentId],
   );
 
   const handleStudentLogin = async (e: React.FormEvent) => {
@@ -194,7 +197,7 @@ export function AuthPortal({
       setRegError(
         err instanceof Error
           ? err.message
-          : 'Não foi possível salvar seu cadastro. Verifique sua internet e tente novamente.'
+          : 'Não foi possível salvar seu cadastro. Verifique sua internet e tente novamente.',
       );
     } finally {
       setSubmittingReg(false);
@@ -214,76 +217,35 @@ export function AuthPortal({
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-slate-950 text-slate-100">
-      {/* Top Bar — 3-Zone Contract */}
-      <header className="border-b border-slate-800/90 bg-slate-950">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
-          <span className="font-display text-xl font-extrabold tracking-tight text-white whitespace-nowrap shrink-0">
-            MathBlox Obby
-          </span>
+    <div className="mb-sky flex min-h-[100dvh] flex-col text-slate-100">
+      <header className="pt-safe">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <BrandWordmark />
 
-          <nav className="hidden sm:flex items-center gap-6 text-sm font-medium text-slate-400">
-            <button
-              type="button"
-              onClick={() => setStudentTab('login')}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                studentTab === 'login' ? 'text-white font-semibold' : 'hover:text-white'
-              }`}
-            >
-              Entrar na Conta
-            </button>
-            <button
-              type="button"
-              onClick={() => setStudentTab('register')}
-              className={`transition-colors whitespace-nowrap shrink-0 ${
-                studentTab === 'register' ? 'text-white font-semibold' : 'hover:text-white'
-              }`}
-            >
-              Novo Aluno
-            </button>
-          </nav>
-
-          {/* Top-Right Compact Music Widget (Toggle + Slider 0%-100%) + Discreet Teacher Access */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/95 px-2.5 py-1.5">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/80 p-1 pr-1 sm:pr-3">
               <button
                 type="button"
                 onClick={handleToggleMusic}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                   isMusicActive
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
-                    : 'border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+                    ? 'bg-emerald-400/15 text-emerald-300 hover:bg-emerald-400/25'
+                    : 'bg-slate-800 text-slate-400 hover:text-white'
                 }`}
-                title={isMusicActive ? 'Desligar Música' : 'Ligar Música'}
-                aria-label={isMusicActive ? 'Desligar Música' : 'Ligar Música'}
+                aria-label={isMusicActive ? 'Desligar música' : 'Ligar música'}
+                aria-pressed={isMusicActive}
               >
-                {isMusicActive ? (
-                  <Volume2 className="h-3.5 w-3.5" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5" />
-                )}
+                {isMusicActive ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
               </button>
-
-              {isMusicActive ? (
-                <div className="flex items-center gap-2">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(audioSettings.bgmVolume * 100)}
-                    onChange={(e) => handleMusicVolumeChange(Number(e.target.value) / 100)}
-                    aria-label="Volume da Música"
-                    className="h-1.5 w-16 sm:w-22 cursor-pointer appearance-none rounded-full bg-slate-800 accent-emerald-400"
-                  />
-                  <span className="w-8 font-mono text-[11px] font-bold text-emerald-400 tabular-nums text-right">
-                    {Math.round(audioSettings.bgmVolume)}%
-                  </span>
-                </div>
-              ) : (
-                <span className="pr-1 text-[11px] font-semibold text-slate-400">
-                  Mudo
-                </span>
-              )}
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={isMusicActive ? Math.round(audioSettings.bgmVolume) : 0}
+                onChange={(e) => handleMusicVolumeChange(Number(e.target.value))}
+                aria-label="Volume da música"
+                className="hidden h-1.5 w-20 cursor-pointer accent-amber-300 sm:block"
+              />
             </div>
 
             <button
@@ -293,107 +255,109 @@ export function AuthPortal({
                 setTeacherError('');
                 setShowTeacherModal(true);
               }}
-              className="flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-400 hover:border-slate-700 hover:text-slate-200 transition-colors whitespace-nowrap shrink-0"
+              className="flex h-11 items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-3 text-sm font-medium text-slate-300 transition-colors hover:border-slate-700 hover:text-white"
             >
-              <Lock className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Acesso do Professor</span>
-              <span className="md:hidden">Professor</span>
+              <Lock className="h-4 w-4" />
+              <span>Professor</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Student Portal Content */}
-      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
-        <div className="text-center max-w-2xl mx-auto">
-          <p className="text-xs sm:text-sm font-semibold text-sky-400">
-            Torre dos Desafios 3D · BNCC 1º ao 9º Ano e Trilha Base
-          </p>
-          <h1 className="mt-1.5 font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-            Portal do Aluno MathBlox
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-10 pt-4 sm:px-6 sm:pt-8">
+        <div className="max-w-xl">
+          <h1 className="font-display text-[2.1rem] font-extrabold leading-[1.05] text-white sm:text-5xl">
+            {studentTab === 'login' ? 'Quem vai jogar hoje?' : 'Crie seu jogador'}
           </h1>
-          <p className="mt-2 text-xs sm:text-sm text-slate-400">
-            Entre na sua conta para explorar a Praça da Bandeira 3D, vestir a camisa do seu time e jogar as 4 modalidades com 50 BloxCoins iniciais.
+          <p className="mt-2 text-[15px] leading-relaxed text-slate-300 sm:text-base">
+            {studentTab === 'login'
+              ? 'Toque no seu nome, digite seu PIN e entre na Praça da Bandeira.'
+              : 'Leva menos de um minuto. Você começa com 50 BloxCoins para gastar no vestiário.'}
           </p>
         </div>
 
-        {/* Two Responsive Sub-Tabs for Student Mode */}
-        <div className="mx-auto mt-5 flex max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-1">
+        <div
+          role="tablist"
+          aria-label="Entrar ou criar conta"
+          className="mt-5 grid w-full max-w-sm grid-cols-2 gap-1 rounded-2xl border border-slate-800 bg-slate-900/80 p-1"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={studentTab === 'login'}
             onClick={() => setStudentTab('login')}
-            className={`flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-all whitespace-nowrap ${
-              studentTab === 'login'
-                ? 'bg-sky-500 text-slate-950 shadow-sm'
-                : 'text-slate-300 hover:text-white'
+            className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors ${
+              studentTab === 'login' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white'
             }`}
           >
             <UserCheck className="h-4 w-4" />
-            <span>Entrar na Minha Conta</span>
+            Já tenho conta
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={studentTab === 'register'}
             onClick={() => setStudentTab('register')}
-            className={`flex flex-1 min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs sm:text-sm font-bold transition-all whitespace-nowrap ${
+            className={`flex h-11 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition-colors ${
               studentTab === 'register'
-                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-slate-700 text-white'
+                : 'text-slate-400 hover:text-white'
             }`}
           >
             <UserPlus className="h-4 w-4" />
-            <span>Novo Aluno (Cadastro)</span>
+            Criar conta
           </button>
         </div>
 
-        {/* SUB-ABA 1: ENTRAR NA MINHA CONTA */}
         {studentTab === 'login' && (
-          <div className="mt-6 grid gap-6 lg:grid-cols-12 lg:items-start">
-            {/* Student Selector List */}
-            <section className="lg:col-span-7 rounded-3xl border border-slate-800 bg-slate-900 p-4 sm:p-5">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-2">
-                  <h2 className="font-display text-base font-bold text-white">
-                    1. Selecione seu Nome ({filteredStudents.length})
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRefreshingList(true);
-                      void onRefreshStudents().finally(() => setRefreshingList(false));
-                    }}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-800 bg-slate-950 text-slate-400 hover:text-sky-400 transition-colors"
-                    title="Atualizar lista de alunos da nuvem"
-                    aria-label="Atualizar lista de alunos da nuvem"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${refreshingList ? 'animate-spin text-sky-400' : ''}`} />
-                  </button>
-                </div>
-
-                <div className="relative flex-1 sm:max-w-xs">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    name="busca_nome_aluno"
-                    autoComplete="off"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Buscar nome ou colégio..."
-                    className="min-h-[38px] w-full rounded-xl border border-slate-800 bg-slate-950 pl-9 pr-3 text-xs text-white outline-none focus:border-sky-500"
+          <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-6">
+            <section className="mb-panel min-w-0 p-3.5 sm:p-5" aria-labelledby="lista-alunos">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="lista-alunos" className="font-display text-lg font-bold text-white">
+                  Alunos{' '}
+                  <span className="font-sans text-sm font-medium text-slate-400">
+                    {filteredStudents.length}
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefreshingList(true);
+                    void onRefreshStudents().finally(() => setRefreshingList(false));
+                  }}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
+                  aria-label="Atualizar lista de alunos"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${refreshingList ? 'animate-spin text-amber-300' : ''}`}
                   />
-                </div>
+                </button>
               </div>
 
-              {/* Grade Filter Pills */}
-              <div className="mt-3 flex items-center gap-1 overflow-x-auto pb-1">
+              <div className="relative mt-3">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  name="busca_nome_aluno"
+                  autoComplete="off"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar pelo nome ou escola"
+                  className="h-12 w-full rounded-xl border border-slate-800 bg-slate-950 pl-10 pr-3 text-white outline-none placeholder:text-slate-500 focus:border-amber-300"
+                />
+              </div>
+
+              <div className="no-scrollbar -mx-3.5 mt-3 flex gap-1.5 overflow-x-auto px-3.5 sm:-mx-5 sm:px-5">
                 {(['Todos', ...GRADE_OPTIONS] as const).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => setGradeFilter(g)}
-                    className={`min-h-[32px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    aria-pressed={gradeFilter === g}
+                    className={`h-9 shrink-0 rounded-full px-3.5 text-[13px] font-semibold whitespace-nowrap transition-colors ${
                       gradeFilter === g
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'bg-slate-950 text-slate-400 hover:text-white'
+                        ? 'bg-amber-300 text-amber-950'
+                        : 'bg-slate-950 text-slate-300 hover:text-white'
                     }`}
                   >
                     {g}
@@ -401,43 +365,57 @@ export function AuthPortal({
                 ))}
               </div>
 
-              {/* Scrollable Student Cards */}
-              <div className="mt-3 grid max-h-[360px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+              <div className="mt-3 grid max-h-[46dvh] gap-2 overflow-y-auto overscroll-contain pr-0.5 sm:grid-cols-2 lg:max-h-[440px]">
+                {filteredStudents.length === 0 && (
+                  <div className="col-span-full rounded-2xl border border-dashed border-slate-700 p-5 text-center">
+                    <p className="text-sm font-semibold text-slate-200">Nenhum aluno encontrado</p>
+                    <p className="mt-1 text-[13px] text-slate-400">
+                      Confira a busca ou{' '}
+                      <button
+                        type="button"
+                        onClick={() => setStudentTab('register')}
+                        className="font-semibold text-amber-300 underline-offset-2 hover:underline"
+                      >
+                        crie sua conta
+                      </button>
+                      .
+                    </p>
+                  </div>
+                )}
                 {filteredStudents.map((stu) => {
                   const isSelected = selectedStudent?.id === stu.id;
                   return (
                     <button
                       key={stu.id}
                       type="button"
+                      aria-pressed={isSelected}
                       onClick={() => {
                         setSelectedStudentId(stu.id);
                         setLoginPin('');
                         setLoginError('');
+                        if (window.matchMedia('(max-width: 1023px)').matches) {
+                          window.setTimeout(() => {
+                            pinPanelRef.current?.scrollIntoView({
+                              behavior: 'smooth',
+                              block: 'center',
+                            });
+                          }, 60);
+                        }
                       }}
-                      className={`flex items-center justify-between gap-3 rounded-2xl border p-3 text-left transition-all ${
+                      className={`flex min-h-[64px] items-center gap-3 rounded-2xl border-2 px-3 py-2 text-left transition-colors ${
                         isSelected
-                          ? 'border-sky-400 bg-sky-500/15 ring-2 ring-sky-500/20'
-                          : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+                          ? 'border-amber-300 bg-amber-300/10'
+                          : 'border-transparent bg-slate-950/70 hover:border-slate-700'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-display text-base font-extrabold text-white"
-                          style={{ backgroundColor: stu.avatarColor }}
-                        >
-                          {stu.name.charAt(0).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="truncate font-display text-sm font-bold text-white">
-                            {stu.name}
-                          </p>
-                          <p className="truncate text-[11px] text-slate-400">
-                            {stu.grade} · {stu.school}
-                          </p>
-                        </div>
-                      </div>
-
-                      <span className="font-mono text-xs font-bold text-amber-400 tabular-nums shrink-0">
+                      <InitialAvatar name={stu.name} color={stu.avatarColor} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-white">{stu.name}</span>
+                        <span className="block truncate text-[13px] text-slate-400">
+                          {stu.grade}, {stu.school}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[13px] font-semibold tabular-nums text-amber-300">
                         {stu.xp} XP
                       </span>
                     </button>
@@ -446,89 +424,81 @@ export function AuthPortal({
               </div>
             </section>
 
-            {/* PIN Entry & JOGAR AGORA */}
-            <section className="lg:col-span-5 rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-6">
+            <section
+              ref={pinPanelRef}
+              className="mb-panel scroll-mt-4 p-4 sm:p-5 lg:sticky lg:top-6"
+            >
               <form onSubmit={handleStudentLogin} autoComplete="off">
-                <p className="text-xs font-semibold text-sky-400">2. Confirme seu Acesso com PIN</p>
-
                 {selectedStudent ? (
-                  <div className="mt-3 flex items-center gap-3 rounded-2xl border border-sky-500/40 bg-slate-950 p-3.5">
-                    <div
-                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl font-display text-xl font-extrabold text-white"
-                      style={{ backgroundColor: selectedStudent.avatarColor }}
-                    >
-                      {selectedStudent.name.charAt(0).toUpperCase()}
-                    </div>
+                  <div className="flex items-center gap-3">
+                    <InitialAvatar
+                      name={selectedStudent.name}
+                      color={selectedStudent.avatarColor}
+                      size="lg"
+                    />
                     <div className="min-w-0">
-                      <h3 className="truncate font-display text-lg font-extrabold text-white">
+                      <p className="text-[13px] text-slate-400">Entrando como</p>
+                      <h3 className="truncate font-display text-xl font-bold leading-tight text-white">
                         {selectedStudent.name}
                       </h3>
-                      <p className="truncate text-xs text-slate-400">
-                        {selectedStudent.grade} · {selectedStudent.school}
-                      </p>
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-3 rounded-2xl border border-dashed border-slate-700 bg-slate-950/70 p-4 text-center">
-                    <p className="text-xs font-semibold text-slate-300">
-                      Nenhum aluno selecionado
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      Busque e toque no seu nome na lista ao lado para liberar o login com PIN.
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-dashed border-slate-700 text-slate-500">
+                      <UserCheck className="h-6 w-6" />
+                    </span>
+                    <p className="text-[15px] text-slate-300">
+                      Escolha seu nome na lista para digitar o PIN.
                     </p>
                   </div>
                 )}
 
-                <div className="mt-4">
-                  <label
-                    htmlFor="pin_acesso_aluno"
-                    className="flex items-center justify-between text-xs font-semibold text-slate-300"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <KeyRound className="h-3.5 w-3.5 text-sky-400" />
-                      PIN secreto de 4 dígitos
-                    </span>
-                    <span className="text-[11px] text-slate-400">Obrigatório</span>
-                  </label>
-                  <input
+                <label
+                  htmlFor="pin_acesso_aluno"
+                  className="mt-5 flex items-center gap-1.5 text-sm font-medium text-slate-300"
+                >
+                  <KeyRound className="h-4 w-4 text-amber-300" />
+                  Seu PIN de 4 números
+                </label>
+                <div className="mt-2">
+                  <PinBoxes
                     id="pin_acesso_aluno"
                     name="pin_acesso_aluno"
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    autoComplete="new-password"
-                    disabled={!selectedStudent}
+                    label="PIN de 4 números"
                     value={loginPin}
-                    onChange={(e) => {
+                    disabled={!selectedStudent}
+                    invalid={Boolean(loginError)}
+                    onChange={(next) => {
                       setLoginError('');
-                      setLoginPin(e.target.value.replace(/\D/g, '').slice(0, 4));
+                      setLoginPin(next);
                     }}
-                    placeholder="••••"
-                    className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-center font-mono text-2xl font-bold tracking-[0.4em] text-white outline-none focus:border-sky-500 disabled:opacity-50"
                   />
                 </div>
 
                 {loginError && (
-                  <p className="mt-2.5 text-xs font-semibold text-rose-400">{loginError}</p>
+                  <p role="alert" className="mt-2.5 text-sm font-medium text-rose-300">
+                    {loginError}
+                  </p>
                 )}
 
                 <button
                   type="submit"
                   disabled={!selectedStudent || loginPin.length !== 4 || submittingLogin}
-                  className="mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-6 py-3.5 font-display text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="mb-block mb-btn-manga mt-5 flex h-14 w-full items-center justify-center gap-2 rounded-2xl font-display text-lg font-extrabold"
                 >
                   <Play className="h-5 w-5 fill-current" />
-                  <span>{submittingLogin ? 'VERIFICANDO PIN...' : 'JOGAR AGORA'}</span>
+                  {submittingLogin ? 'Conferindo PIN...' : 'Jogar'}
                 </button>
 
-                <p className="mt-4 text-center text-xs text-slate-400">
-                  Não encontrou seu nome na lista?{' '}
+                <p className="mt-4 text-center text-[13px] text-slate-400">
+                  Seu nome não está na lista?{' '}
                   <button
                     type="button"
                     onClick={() => setStudentTab('register')}
-                    className="font-semibold text-sky-400 hover:underline"
+                    className="font-semibold text-amber-300 underline-offset-2 hover:underline"
                   >
-                    Criar minha conta agora
+                    Criar conta
                   </button>
                 </p>
               </form>
@@ -536,66 +506,64 @@ export function AuthPortal({
           </div>
         )}
 
-        {/* SUB-ABA 2: NOVO ALUNO (CADASTRO ABERTO) */}
         {studentTab === 'register' && (
-          <form
-            onSubmit={handleRegisterSubmit}
-            className="mx-auto mt-6 max-w-xl rounded-3xl border border-slate-800 bg-slate-900 p-5 sm:p-7 shadow-xl"
-          >
-            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-              <div>
-                <h2 className="font-display text-xl font-extrabold text-white">
-                  Novo Aluno — Cadastro Aberto
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Crie seu perfil gratuito em segundos e comece com 50 BloxCoins iniciais
+          <form onSubmit={handleRegisterSubmit} className="mb-panel mt-6 max-w-xl p-4 sm:p-6">
+            <div className="flex items-center gap-3 border-b border-slate-800 pb-4">
+              <InitialAvatar name={regName || 'A'} color={regColor} size="lg" />
+              <div className="min-w-0">
+                <p className="truncate font-display text-xl font-bold text-white">
+                  {regName.trim() || 'Seu nome aqui'}
                 </p>
-              </div>
-              <div
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-2 border-white/25 font-display text-xl font-extrabold text-white"
-                style={{ backgroundColor: regColor }}
-              >
-                {(regName.trim().charAt(0) || 'A').toUpperCase()}
+                <p className="truncate text-[13px] text-slate-400">
+                  {regGrade}
+                  {regSchool.trim() ? `, ${regSchool.trim()}` : ''}
+                </p>
               </div>
             </div>
 
-            <div className="mt-5 space-y-4">
-              {/* Nome do Aluno */}
+            <div className="mt-5 space-y-5">
               <div>
-                <label className="block text-xs font-semibold text-slate-300">
-                  Nome do Aluno *
+                <label htmlFor="reg_nome" className="block text-sm font-medium text-slate-200">
+                  Nome ou apelido
                 </label>
                 <input
+                  id="reg_nome"
                   type="text"
                   required
+                  maxLength={40}
                   value={regName}
                   onChange={(e) => setRegName(e.target.value)}
-                  placeholder="Digite seu nome ou apelido"
-                  className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none focus:border-emerald-500"
+                  placeholder="Como você quer aparecer no ranking"
+                  className="mt-1.5 h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-white outline-none placeholder:text-slate-500 focus:border-amber-300"
                 />
               </div>
 
-              {/* Colégio / Instituição (Texto Livre Editável) */}
               <div>
-                <label className="block text-xs font-semibold text-slate-300">
-                  Colégio / Instituição (editável) *
+                <label htmlFor="reg_escola" className="block text-sm font-medium text-slate-200">
+                  Escola
                 </label>
                 <input
+                  id="reg_escola"
                   type="text"
                   required
+                  maxLength={60}
                   value={regSchool}
                   onChange={(e) => setRegSchool(e.target.value)}
-                  placeholder="Ex.: CEJPII, IST, Escola Evolução, SESI, Lupama..."
-                  className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none focus:border-emerald-500"
+                  placeholder="Digite ou escolha abaixo"
+                  className="mt-1.5 h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-white outline-none placeholder:text-slate-500 focus:border-amber-300"
                 />
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-slate-400">Sugestões rápidas:</span>
+                <div className="mt-2 flex flex-wrap gap-1.5">
                   {SCHOOL_SUGGESTIONS.map((sch) => (
                     <button
                       key={sch}
                       type="button"
                       onClick={() => setRegSchool(sch)}
-                      className="rounded-lg border border-slate-800 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-300 hover:border-slate-700 hover:text-white"
+                      aria-pressed={regSchool === sch}
+                      className={`h-8 rounded-full px-3 text-[13px] transition-colors ${
+                        regSchool === sch
+                          ? 'bg-amber-300 font-semibold text-amber-950'
+                          : 'bg-slate-950 text-slate-300 hover:text-white'
+                      }`}
                     >
                       {sch}
                     </button>
@@ -603,50 +571,48 @@ export function AuthPortal({
                 </div>
               </div>
 
-              {/* Série / Ano Escolar + PIN de 4 dígitos */}
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Série / Ano Escolar *
-                  </label>
-                  <select
-                    value={regGrade}
-                    onChange={(e) => setRegGrade(e.target.value as GradeLevel)}
-                    className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-sm text-white outline-none focus:border-emerald-500"
-                  >
-                    {GRADE_OPTIONS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div>
+                <label htmlFor="reg_serie" className="block text-sm font-medium text-slate-200">
+                  Ano escolar
+                </label>
+                <select
+                  id="reg_serie"
+                  value={regGrade}
+                  onChange={(e) => setRegGrade(e.target.value as GradeLevel)}
+                  className="mt-1.5 h-12 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 text-white outline-none focus:border-amber-300"
+                >
+                  {GRADE_OPTIONS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300">
-                    PIN de Acesso (4 dígitos) *
-                  </label>
-                  <input
+              <div>
+                <label
+                  htmlFor="pin_cadastro_aluno"
+                  className="block text-sm font-medium text-slate-200"
+                >
+                  Crie um PIN de 4 números
+                </label>
+                <p className="text-[13px] text-slate-400">
+                  Você vai usar sempre que entrar. Não conte para ninguém.
+                </p>
+                <div className="mt-2">
+                  <PinBoxes
+                    id="pin_cadastro_aluno"
                     name="pin_cadastro_aluno"
-                    type="password"
-                    inputMode="numeric"
-                    maxLength={4}
-                    autoComplete="new-password"
-                    required
+                    label="Crie um PIN de 4 números"
                     value={regPin}
-                    onChange={(e) => setRegPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="••••"
-                    className="mt-1.5 min-h-[46px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 font-mono text-base font-bold tracking-widest text-white outline-none focus:border-emerald-500"
+                    onChange={setRegPin}
                   />
                 </div>
               </div>
 
-              {/* Cor Inicial do Avatar (Paleta de 8 Cores) */}
-              <div>
-                <label className="block text-xs font-semibold text-slate-300">
-                  Cor Inicial do Avatar (8 cores)
-                </label>
-                <div className="mt-2 grid grid-cols-4 gap-2.5 sm:grid-cols-8">
+              <fieldset>
+                <legend className="text-sm font-medium text-slate-200">Cor do avatar</legend>
+                <div className="mt-2 grid grid-cols-8 gap-2">
                   {AVATAR_COLOR_PALETTE.map((color) => {
                     const active = regColor === color.hex;
                     return (
@@ -654,21 +620,28 @@ export function AuthPortal({
                         key={color.hex}
                         type="button"
                         onClick={() => setRegColor(color.hex)}
-                        className={`flex h-11 w-full items-center justify-center rounded-xl border-2 transition-transform ${
+                        aria-label={color.name}
+                        aria-pressed={active}
+                        className={`aspect-square w-full rounded-xl transition-transform ${
                           active
-                            ? 'scale-105 border-white ring-2 ring-white/30'
-                            : 'border-transparent opacity-80 hover:opacity-100'
+                            ? 'scale-110 ring-[3px] ring-white'
+                            : 'opacity-85 hover:opacity-100'
                         }`}
-                        style={{ backgroundColor: color.hex }}
-                        title={color.name}
+                        style={{
+                          backgroundColor: color.hex,
+                          boxShadow: 'inset 0 -3px 0 rgba(0,0,0,0.22)',
+                        }}
                       />
                     );
                   })}
                 </div>
-              </div>
+              </fieldset>
 
               {regError && (
-                <div className="rounded-xl border border-rose-500/50 bg-rose-950/60 px-3.5 py-2.5 text-xs font-semibold text-rose-200">
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-400/40 bg-rose-500/10 px-3.5 py-2.5 text-sm font-medium text-rose-200"
+                >
                   {regError}
                 </div>
               )}
@@ -676,106 +649,94 @@ export function AuthPortal({
               <button
                 type="submit"
                 disabled={submittingReg}
-                className="mt-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-6 py-3.5 font-display text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 hover:bg-emerald-400 active:scale-[0.98] transition-all disabled:opacity-60"
+                className="mb-block mb-btn-manga flex h-14 w-full items-center justify-center gap-2 rounded-2xl font-display text-lg font-extrabold"
               >
                 <UserPlus className="h-5 w-5" />
-                <span>
-                  {submittingReg
-                    ? 'Salvando cadastro...'
-                    : 'CRIAR CONTA E JOGAR AGORA (+50 BloxCoins)'}
-                </span>
+                {submittingReg ? 'Criando conta...' : 'Criar conta e jogar'}
               </button>
             </div>
           </form>
         )}
       </main>
 
-      {/* Quiet Footer with Discreet Teacher Access Link */}
-      <footer className="border-t border-slate-900 py-4 text-center text-xs text-slate-500">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6">
-          <span>
-            MathBlox Obby · Persistência:{' '}
-            {storageMode === 'supabase' ? 'Supabase Cloud' : 'LocalStorage Ativo'}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setTeacherPin('');
-              setTeacherError('');
-              setShowTeacherModal(true);
-            }}
-            className="text-slate-400 hover:text-white transition-colors"
-          >
-            Acesso do Professor
-          </button>
+      <footer className="pb-safe">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-[13px] text-slate-500 sm:px-6">
+          <span>Progresso salvo {storageMode === 'supabase' ? 'na nuvem' : 'neste aparelho'}</span>
+          <span>Feito em Bragança, PA</span>
         </div>
       </footer>
 
-      {/* Modal: Área do Professor (PIN Administrativo 2026) */}
       {showTeacherModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/80 p-3 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowTeacherModal(false);
+          }}
+        >
           <form
             onSubmit={handleVerifyTeacherPin}
-            className="w-full max-w-sm rounded-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="titulo-professor"
+            className="mb-panel w-full max-w-sm p-5 shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldAlert className="h-5 w-5 text-amber-400" />
-                <h3 className="font-display text-lg font-extrabold text-white">
-                  Área do Professor
+                <ShieldAlert className="h-5 w-5 text-amber-300" />
+                <h3 id="titulo-professor" className="font-display text-xl font-bold text-white">
+                  Área do professor
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowTeacherModal(false)}
-                className="rounded-lg p-1 text-slate-400 hover:text-white"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Fechar"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <p className="mt-2 text-xs text-slate-400">
-              Digite o PIN Administrativo para gerenciar alunos, colégios, séries e pontuações.
+            <p className="mt-2 text-sm text-slate-400">
+              Digite o PIN administrativo para gerenciar alunos, turmas e pontuações.
             </p>
 
-            <div className="mt-4">
-              <label className="block text-xs font-semibold text-slate-300">
-                PIN Administrativo
-              </label>
-              <input
-                name="pin_admin_professor"
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                autoComplete="new-password"
-                value={teacherPin}
-                onChange={(e) => {
-                  setTeacherError('');
-                  setTeacherPin(e.target.value);
-                }}
-                placeholder="••••"
-                autoFocus
-                className="mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-center font-mono text-2xl font-bold tracking-[0.35em] text-white outline-none focus:border-amber-400"
-              />
-            </div>
+            <input
+              name="pin_admin_professor"
+              type="password"
+              inputMode="numeric"
+              maxLength={6}
+              autoComplete="new-password"
+              aria-label="PIN administrativo"
+              value={teacherPin}
+              onChange={(e) => {
+                setTeacherError('');
+                setTeacherPin(e.target.value.replace(/\D/g, ''));
+              }}
+              placeholder="••••"
+              autoFocus
+              className="mt-4 h-14 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 text-center text-2xl font-bold tracking-[0.35em] text-white outline-none focus:border-amber-300"
+            />
 
             {teacherError && (
-              <p className="mt-2 text-xs font-medium text-rose-400">{teacherError}</p>
+              <p role="alert" className="mt-2 text-sm font-medium text-rose-300">
+                {teacherError}
+              </p>
             )}
 
-            <div className="mt-5 flex items-center gap-2.5">
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setShowTeacherModal(false)}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-300"
+                className="h-12 rounded-xl border border-slate-700 bg-slate-800 text-sm font-semibold text-slate-200 hover:bg-slate-700"
               >
                 Cancelar
               </button>
               <button
                 type="submit"
-                className="flex-1 min-h-[44px] rounded-xl bg-amber-400 font-display text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                className="mb-block mb-btn-manga h-12 rounded-xl font-display text-base font-extrabold"
               >
-                Entrar no Painel
+                Abrir painel
               </button>
             </div>
           </form>
